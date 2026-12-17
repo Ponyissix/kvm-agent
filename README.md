@@ -8,7 +8,9 @@ A small box that plugs into your computer and lets your agent work with software
 
 **If a person can use a program by looking at the screen and using a keyboard and mouse, so can it.** The program needs no API and nothing in it has to change.
 
-Tell your agent what you want done; the box does it and hands the result back. While you are using the computer, jobs wait in a list; when you walk away, it carries on with them.
+Say what you want, or let your agent hand it over; the box does it and gives the result back. While you are using the computer, jobs wait in a list; when you walk away, it carries on with them, even with the screen locked.
+
+**An open-source alternative to Skydive, with the hands outside the computer.** That is why it can work at the locked screen, and why the agent and the model are your choice. [What is different](#how-it-differs-from-skydive)
 
 **It has an open MCP interface, so any agent can use it**: Claude Code, Codex, Cursor, Gemini CLI, or one you wrote yourself. [How to connect](#connect-your-agent)
 
@@ -23,11 +25,23 @@ Tell your agent what you want done; the box does it and hands the result back. W
 
 ## See it work
 
-https://github.com/user-attachments/assets/c92ba1ec-b598-42ac-880e-ff5600493cc8
+https://github.com/user-attachments/assets/1a9ad9ec-56ea-4e13-bc4d-a621182a5645
 
-This is the whole film, 2 min 15 s; you can also [download it](media/kvm-agent.mp4). The mouse and the keys drawn at the bottom left are what it is pressing at that moment. Waiting and wrong turns are cut; chats, people's names, friends' posts, search history and the names of the apps are blurred.
+This is the whole film, 3 min 22 s; you can also [download it](media/kvm-agent.mp4). Only the part with the voice has sound. The mouse and the keys drawn at the bottom left are what it is pressing at that moment. Waiting and wrong turns are cut; chats, people's names, friends' posts, search history, the names of the apps and the password field on the lock screen are blurred.
 
 These are takes that worked; it does not work every time. Full permission was switched on for filming; by default it asks before it presses a send button.
+
+**Just say it.** Say "Open the text editor and write: Friday, 3 pm, off to see the autumn leaves", and it writes the line. Say "No, make it four, not three", and it changes that. Say "Too small. Bigger, and bold", and it does that too. The voice in the film is synthetic: it came out of the speakers and back in through the microphone. The recognition and the work are real. The pauses between the sentences are cut.
+
+![Just say it](media/voice.gif)
+
+**It works at the locked screen.** Nobody is there, the screen is locked and the display asleep. When it is time, the box wakes the screen, types the password you stored beforehand, does the job on the list and locks the screen again. A few seconds of waiting for the model are cut.
+
+![It works at the locked screen](media/locked.gif)
+
+**The box on its own.** Our program on the computer has quit; only the box is left. Where the pieces stand is read from the picture, and a move is a real press, drag and release. The three opening moves were planned by Claude Code in one go after it had looked at the board; the replies were not taken into account. Nothing was cut here.
+
+![The box on its own](media/box-alone.gif)
 
 **The task list.** Hand over three jobs at once and walk away. Once nobody touches the keyboard or mouse, it counts down from ten and does them one by one: the calculator, tidying a file away, finding a post on the web and reading it. Come back, open the list, and every job has its result and a screenshot. The wait was set to 1 minute for filming; the default is 3. The web search needed a second try; the first is cut.
 
@@ -45,8 +59,25 @@ These are takes that worked; it does not work every time. Full permission was sw
 
 ![Scroll and like](media/scroll-like.gif)
 
+## How it differs from Skydive
+
+With both, you say what you want and an AI works the computer. [Skydive](https://openai.com/index/meet-skydive) is software inside the computer; KVM agent keeps its eyes and hands outside.
+
+| | KVM agent | Skydive |
+|---|---|---|
+| Locked screen | unlocks it, does the job, locks it again (tried on a Mac) | [does not work](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) |
+| Who is in charge | any agent that speaks MCP, with the model you choose | used in the ChatGPT desktop app; [no plans for other models](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) in the short term |
+| How it sees and acts | the picture over HDMI, a USB keyboard and mouse; with our app on the computer closed it can still look and click | needs [screen recording and accessibility permissions](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) |
+| System | anything with HDMI and USB; so far only really used with a Mac | [macOS 26 or later](https://help.openai.com/articles/20001745), no Windows version yet |
+| What it takes | a board you put together yourself, and model fees by use; the code is MIT | a ChatGPT Pro or Business Premium plan |
+
+**Skydive is faster and needs no extra hardware.** If you only use it on your own Mac while you sit in front of it, it is the easier choice. KVM agent is for work that goes on while you are away and the screen is locked, or with your own agent and model.
+
+The Skydive column was checked on 18 December 2026 and may change.
+
 ## What it does
 
+- **It works at the locked screen.** Save your login password under `离开时执行` in the settings, and once you are away it unlocks the Mac, does what is on the list and locks it again. Save none and it never unlocks. Mac only.
 - **A task list: it waits its turn.** While you are using the computer, jobs from other agents go on a list; click the arrow icon on the desktop to see it. Once you have not touched the keyboard or mouse for 3 minutes, nobody is speaking and no film or meeting is on, it does them one by one. Touch either and it stops; the rest waits for the next time. Change the time or switch it off under `离开时执行` in the settings.
 - **Hand over the whole job.** Your agent says what it wants with `task`: the box looks, acts and checks by itself, then returns the result and a screenshot. Your agent does not have to steer every click.
 - **Cheap to run.** In one hour of logged use, DeepSeek flash did 49 jobs for 0.43 yuan (about 6 US cents) in model fees; larger models cost a lot more.
@@ -121,7 +152,8 @@ An early version. So far it has been installed and used with one board and one M
 | The window that asks before sending or paying | written, not yet tried on a real machine |
 | Stopping when you touch the keyboard or mouse during jobs from the list | written, not yet tried on a real machine; with direct commands it was tried and does stop |
 | Another board | not tried |
-| Unlocking a locked screen by itself | written, Mac only, not yet tried on a real lock screen |
+| Unlocking a locked screen by itself | works, Mac only; tried twice on a real lock screen, and both jobs were done |
+| The box alone, with the app on the computer closed | looking, clicking and dragging work; voice, the task list and unlocking need the app |
 | Windows and Linux helpers | written and compiled, never run on a real machine |
 
 The interface is in Chinese for now.
@@ -141,7 +173,7 @@ The interface is in Chinese for now.
   - Full permission (`完全权限`): those are pressed at once as well, without asking.
 - Known problem: with full permission on, it may press "Allow" by itself when the system asks for access, for example to the files on your desktop. It happened once during filming. Until this is fixed, do not leave it alone with full permission.
 - A message on the list goes out only after you have pressed `确认发送` for exactly that text and that person; change one letter and you have to press it again. With full permission this is not asked.
-- While doing a job it does not type passwords, codes or payment details. The one exception is the lock screen: if you save your login password under `离开时执行` in the settings, it unlocks the Mac while you are away, does what is on the list and locks it again. Save none and it never does this. The password is kept only in the Mac's keychain and goes to the box over the USB cable at the moment it is typed; other agents have no tool to unlock the screen.
+- While doing a job it does not type passwords, codes or payment details. The one exception is the lock screen: if you save your login password under `离开时执行` in the settings, it unlocks the Mac while you are away, does what is on the list and locks it again. Save none and it never does this. The password is kept only in the Mac's keychain and goes to the box over the USB cable at the moment it is typed. Other agents have no tool to unlock the screen directly, but jobs they put on the list are also done that way once you are away; if you do not want this, do not save the password.
 - MCP on your local network works only with the key that the box made for itself. Whoever has the key can operate this computer, so keep it safe.
 - What you say and the text in the front window go to the model you chose; sometimes a screenshot too. With a model on your own computer, none of this leaves it.
 - If the box holds a key for Alibaba Cloud Model Studio (Bailian), speech is sent to Alibaba Cloud by default, whichever model you chose. To keep your voice on the Mac, choose `本机` under `听写` in the settings. Without that key, or offline, speech is recognised on the Mac.
