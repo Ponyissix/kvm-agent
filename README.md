@@ -23,7 +23,9 @@ Tell your agent what you want done; the box does it and hands the result back. W
 
 ## See it work
 
-[The whole film, 2 min 15 s](media/kvm-agent.mp4). The mouse and the keys drawn at the bottom left are what it is pressing at that moment. Waiting and wrong turns are cut; chats, people's names, friends' posts, search history and the names of the apps are blurred.
+https://github.com/user-attachments/assets/c92ba1ec-b598-42ac-880e-ff5600493cc8
+
+This is the whole film, 2 min 15 s; you can also [download it](media/kvm-agent.mp4). The mouse and the keys drawn at the bottom left are what it is pressing at that moment. Waiting and wrong turns are cut; chats, people's names, friends' posts, search history and the names of the apps are blurred.
 
 These are takes that worked; it does not work every time. Full permission was switched on for filming; by default it asks before it presses a send button.
 
