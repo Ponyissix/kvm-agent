@@ -1,0 +1,6 @@
+app/*/build/
+box/build/disk.img
+box/src/ax/
+box/.busy/
+.DS_Store
+__pycache__/

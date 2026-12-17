@@ -1,0 +1,21 @@
+#!/bin/sh
+# Starts the box's own program at boot, and again when it ends by itself. Lives in /etc/kvmd/user/scripts, which a firmware upgrade keeps.
+P=/run/kvm.pid; L=/tmp/kvm.log  # no pid file: it shall not run
+identity() {  # the monitor the computer sees. The chip forgets it without power, and then the computer takes the box for a new monitor and stops mirroring to it
+	D=/sys/bus/i2c/devices/0-0058; [ "$(cat $D/name 2>/dev/null)" = gsv1127 ] || return
+	echo 0 > $D/enable_stream; sleep 1; gsv1127x_upgrade -d /dev/i2c-0 -e /usr/share/hdmi_edid/1k60.bin >/dev/null; sleep 1; echo 1 > $D/enable_stream; touch /run/kvm.identity
+}
+loop() {
+	/userdata/kvm/usb.sh >>$L 2>&1; [ -f /run/kvm.identity ] || identity
+	while :; do
+		[ -f $L ] && [ "$(stat -c %s $L)" -gt 1000000 ] && mv $L $L.1
+		python3 -u /userdata/kvm/kvm.py >>$L 2>&1 & echo $! > $P; wait $!
+		[ -f $P ] || exit; sleep 3; [ -f $P ] || exit
+	done
+}
+start() { [ -f $P ] && return; echo 0 > $P; loop </dev/null >/dev/null 2>&1 & }
+stop() {  # takes a few seconds: the video chip must be let go properly
+	[ -f $P ] || return; C=$(cat $P); rm -f $P; [ "$C" -gt 1 ] && kill -TERM $C 2>/dev/null; n=0
+	while [ "$C" -gt 1 ] && [ -d /proc/$C ] && [ $n -lt 150 ]; do usleep 100000; n=$((n+1)); done
+}
+case "$1" in start) start;; stop) stop;; restart) stop; start;; esac
