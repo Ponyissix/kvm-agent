@@ -13,7 +13,7 @@ func all(_ fd: Int32, _ d: Data) -> Bool { d.withUnsafeBytes { p in var i = 0; w
 
 final class Line {
     var fd: Int32 = -1, watching = false, heard = 0.0, trusted = false, quit = false; let lock = NSLock(), clip = Clip(), work = DispatchQueue(label: "ask", attributes: .concurrent)
-    var waiting: [Int: (Data?) -> Void] = [:], n = 0; var changed: () -> Void = {}, step: (String) -> Void = { _ in }, watched: (Bool) -> Void = { _ in }, said: (String) -> Void = { _ in }, point: (String, Data) async -> J = { _, _ in [:] }, task: (String, String, Bool) async -> [J] = { _, _, _ in [["type": "text", "text": "没有动：KVMBox 还没装好"]] }, allow: (String, String) async -> String? = { _, _ in "没有动：KVMBox 还没装好" }, dropped: () -> Void = {}
+    var waiting: [Int: (Data?) -> Void] = [:], n = 0; var changed: () -> Void = {}, step: (String) -> Void = { _ in }, watched: (Bool) -> Void = { _ in }, said: (String) -> Void = { _ in }, point: (String, Data) async -> J = { _, _ in [:] }, task: (String, String, Bool, String) async -> [J] = { _, _, _, _ in [["type": "text", "text": "没有动：KVMBox 还没装好"]] }, allow: (String, String) async -> String? = { _, _ in "没有动：KVMBox 还没装好" }, dropped: () -> Void = {}
     /// Where our own line lies over the screen, for the box to leave out: `zone` while it works, `mine` what is there now. Both in the box's dots.
     private var zone: [Int] = [], mine: [Int] = []
     func ours(_ z: [Int], _ m: [Int]) { lock.lock(); let new = z != zone, told = m != mine; zone = z; mine = m; lock.unlock(); if new { hello() } else if told { send(["ours": m]) } }
@@ -138,9 +138,12 @@ final class Line {
     /// What the box tells of its steps goes to the book of what has gone out (Sent.swift). `twice`: has this gone out already? `noted`: what an agent has to know about the list after its own steps.
     var out: (J) -> Void = { _ in }, twice: ([String]) async -> String? = { _ in nil }, noted: (Caller, Bool) async -> String? = { _, _ in nil }
     /// The agents that use the keyboard and the mouse themselves just now, the first one really does, the others are told to wait. `used`: when one last did.
-    private var hands: [(id: Int, who: String)] = [], turn = 0, lately = -999.0
+    private var hands: [(id: Int, who: String, about: String)] = [], turn = 0, lately = -999.0
+    /// What that one is doing, as it says itself, or at least who it is.
+    var aim: String { lock.lock(); defer { lock.unlock() }; return hands.first.map { $0.about.isEmpty ? "\($0.who) 正在操作" : $0.about } ?? "" }
+    private static func words(_ v: Any?) -> String { (v as? String ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces) }
     var hand: String? { lock.lock(); defer { lock.unlock() }; return hands.first?.who }; var used: Double { lock.lock(); defer { lock.unlock() }; return hands.isEmpty ? lately : uptime() }
-    private func takes(_ who: String) -> Int { lock.lock(); defer { lock.unlock() }; turn += 1; hands.append((turn, who)); return turn }
+    private func takes(_ who: String, _ about: String) -> Int { lock.lock(); defer { lock.unlock() }; turn += 1; hands.append((turn, who, about)); return turn }
     private func gives(_ n: Int) { lock.lock(); hands.removeAll { $0.id == n }; lately = uptime(); lock.unlock() }
     private func news(_ o: [J], _ c: Caller) -> [J] { fresh(c.home).map { o + [["type": "text", "text": "（你之前排队的事）" + $0]] } ?? o }
     func agent(_ m: J, _ c: Caller, _ back: @escaping (Data) -> Void) {
@@ -150,29 +153,29 @@ final class Line {
         if c.from.isEmpty, let t = p["_meta"] as? J { c.from = t["threadId"] as? String ?? (t["x-codex-turn-metadata"] as? J)?["thread_id"] as? String ?? "" }
         if how == "tools/call", p["name"] as? String == "task" {
             var g = (a["goal"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines); if g.isEmpty, let s = Due.Send(a["send"]) { g = "用 chat 这一步在微信里发，一个字都不要改：\(s.step)" }; let goal = g
-            Task { if let o = await self.waits(a, c) { return back(json(["jsonrpc": "2.0", "id": id, "result": ["content": self.news(o, c)]] as J)) }; c.doing = "\(id)"; let o = self.news(await self.task(goal, c.who, a["picture"] as? Bool ?? true), c); if !((o.first?["text"] as? String ?? "").hasPrefix("还在做")) { c.doing = nil }; back(json(["jsonrpc": "2.0", "id": id, "result": ["content": o]] as J)) }; return
+            Task { if let o = await self.waits(a, c) { return back(json(["jsonrpc": "2.0", "id": id, "result": ["content": self.news(o, c)]] as J)) }; c.doing = "\(id)"; let o = self.news(await self.task(goal, c.who, a["picture"] as? Bool ?? true, Self.words(a["title"])), c); if !((o.first?["text"] as? String ?? "").hasPrefix("还在做")) { c.doing = nil }; back(json(["jsonrpc": "2.0", "id": id, "result": ["content": o]] as J)) }; return
         }
         let does = how == "tools/call" && p["name"] as? String == "do", S = does && Level.marked(Brain.lines(a["steps"])) ? Brain.lines(a["steps"]).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) } : []
         if !S.isEmpty, a["again"] as? Bool != true { Task { if let no = await self.twice(S) { back(json(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": "没有动：" + no]]] as J] as J)) } else { self.go(m, c, back) } }; return }
         go(m, c, back)
     }
     private func go(_ m0: J, _ c: Caller, _ back: @escaping (Data) -> Void) {
-        var m = m0; let how = m["method"] as? String ?? "", p = m["params"] as? J ?? [:], id = m["id"] ?? NSNull(), does = how == "tools/call" && p["name"] as? String == "do"; var a = p["arguments"] as? J ?? [:]; a["again"] = nil
+        var m = m0; let how = m["method"] as? String ?? "", p = m["params"] as? J ?? [:], id = m["id"] ?? NSNull(), does = how == "tools/call" && p["name"] as? String == "do"; var a = p["arguments"] as? J ?? [:]; let about = Self.words(a["about"]); a["again"] = nil; a["about"] = nil  // both are for us, the box does not know them
         if does {  // what the agent says about a yes does not count, only the click or the setting does (Level.swift)
             let steps = Brain.lines(a["steps"]), said = (a["approved"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines), free = Level.now == .free
             let with = { (yes: String?) -> J in var a = a, p = p, m = m; a["steps"] = steps; a["approved"] = yes; p["arguments"] = a; m["params"] = p; return m }
             if free || !Level.marked(steps) { m = with(free ? Level.yes(.free, said) : nil) } else {
                 let me = "\(id)", first = c.doing == nil; if first { c.doing = me }; Task {
                     let no = await self.allow(steps, c.who), gone = first && c.doing != me; if c.doing == me { c.doing = nil }
-                    if no == nil, !gone { self.press(with(Level.yes(.ask, said)), c, back) } else { back(json(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": no ?? "没有动：已经取消了"]]] as J] as J)) }
+                    if no == nil, !gone { self.press(with(Level.yes(.ask, said)), c, about, back) } else { back(json(["jsonrpc": "2.0", "id": id, "result": ["content": [["type": "text", "text": no ?? "没有动：已经取消了"]]] as J] as J)) }
                 }; return
             }
         }
-        if does { press(m, c, back) } else { pass(m, c, back) }
+        if does { press(m, c, about, back) } else { pass(m, c, back) }
     }
     /// An agent's own steps. With the answer it hears what they mean for the list.
-    private func press(_ m: J, _ c: Caller, _ back: @escaping (Data) -> Void) {
-        let n = takes(c.who), steps = Brain.lines(((m["params"] as? J)?["arguments"] as? J)?["steps"]), did = steps.split(whereSeparator: \.isNewline).contains { $0.range(of: "^\\s*(click|fill|paste|key|chat|at|drag)\\b", options: .regularExpression) != nil }
+    private func press(_ m: J, _ c: Caller, _ about: String, _ back: @escaping (Data) -> Void) {
+        let n = takes(c.who, about), steps = Brain.lines(((m["params"] as? J)?["arguments"] as? J)?["steps"]), did = steps.split(whereSeparator: \.isNewline).contains { $0.range(of: "^\\s*(click|fill|paste|key|chat|at|drag)\\b", options: .regularExpression) != nil }
         pass(m, c) { d in Task {
             let t = await self.noted(c, did); self.gives(n); guard let t, var o = object(d), var r = o["result"] as? J, let l = r["content"] as? [J] else { return back(d) }; r["content"] = l + [["type": "text", "text": "（清单）" + t]]; o["result"] = r; back(json(o))
         } }

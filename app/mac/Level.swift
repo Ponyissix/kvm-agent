@@ -19,10 +19,13 @@ enum Level: String, CaseIterable {
         let a = Data("先问负责人，再加 | ok".utf8), b = Data("用户确实要这么做，就在这一行后面加 | ok 再来；要不要先让他点头，程序会管".utf8); var d = d
         while let r = d.range(of: a) { d.replaceSubrange(r, with: b) }; return d
     }
+    /// What the person reads in the chip while an agent works: only the agent knows what its steps are for.
+    static let about = "这是在办哪件事，十来个字，会显示在用户屏幕顶上，让他一眼知道你在干什么。写事情，不写动作，比如「给小明发合同」「整理 12 月的发票」。每次都要写，同一件事写一样的"
     /// The same for what it says about its tools: agents on this Mac need no words of the person, the window or the setting decides.
     static func told(_ t: J) -> J {
         guard var s = t["inputSchema"] as? J, var p = s["properties"] as? J, p["approved"] != nil else { return t }; p["approved"] = nil
         if var d = p["steps"] as? J, let x = d["description"] as? String { d["description"] = x.replacingOccurrences(of: "ok（见 approved）", with: "ok（这一步会发送、发布、删除、提交或付款；只在用户交代过时加。要不要先弹确认框等他点头，按他在 KVMBox 里设的权限）"); p["steps"] = d }
+        p["about"] = ["type": "string", "description": about] as J  // not required: a conversation that was open before it came does not know it, and its own program would refuse the call
         p["again"] = ["type": "boolean", "default": false, "description": "同样的内容已经发给过这个人，用户明确说要再发一遍，才填 true"] as J; s["properties"] = p; var t = t; t["inputSchema"] = s; return t
     }
 }

@@ -131,7 +131,7 @@ final class Relay {
     private func tell(_ how: String, _ j: J = [:]) { if known { line.send(["mind": 0, "do": how].merging(j) { a, _ in a }) } }
     func say(_ t: String) {
         let j: J = ["text": t, "there": brain.there ?? ""]; brain.mine = t
-        if !brain.busy { brain.stopped = false; brain.did = false; brain.theirs = false; brain.phase = .thinking; brain.doing = ""; brain.inBox = true }
+        if !brain.busy { brain.aim = Talk.headline(t); brain.stopped = false; brain.did = false; brain.theirs = false; brain.phase = .thinking; brain.doing = ""; brain.inBox = true }
         Task { guard let r = await line.mind("say", j, wait: .infinity) as? J else { broke(); return }; if r["busy"] == nil, brain.inBox, !brain.onJob { rest() } }
     }
     func halt() { tell("halt") }
@@ -141,8 +141,8 @@ final class Relay {
     func guess(_ t: String) { tell("guess", ["text": t]) }
     func nothing() { tell("nothing") }
     /// As Brain.hand, which has looked already whether there is time for it.
-    func hand(_ goal: String, _ who: String, _ picture: Bool) async -> [J] {
-        if !goal.isEmpty { brain.there = nil; brain.stopped = false; brain.did = false; brain.theirs = true; brain.phase = .thinking; brain.doing = ""; brain.job = Brain.Job(who: who, goal: goal); brain.inBox = true }
+    func hand(_ goal: String, _ who: String, _ picture: Bool, _ title: String) async -> [J] {
+        if !goal.isEmpty { brain.aim = title.isEmpty ? Talk.headline(goal) : title; brain.there = nil; brain.stopped = false; brain.did = false; brain.theirs = true; brain.phase = .thinking; brain.doing = ""; brain.job = Brain.Job(who: who, goal: goal); brain.inBox = true }
         let r = await line.mind("hand", ["goal": goal, "who": who, "picture": picture, "gate": brain.gate != nil, "away": brain.cameBack != nil] as J, wait: 75) as? [J] ?? [["type": "text", "text": "没做成：盒子中途断开了，做到哪一步不知道。先 look 看一眼，再决定要不要重做"]], t = r.first?["text"] as? String ?? ""
         if t.contains("盒子中途断开了") { broke() }; if !t.hasPrefix("还在做") { brain.job = nil; if brain.inBox { rest() } }; return r
     }
@@ -165,7 +165,7 @@ final class Relay {
         case "cost": let step = e["step"] as? Bool == true; if let i = brain.items.lastIndex(where: { step ? $0.who == .step : $0.who == .ai || $0.who == .note }) { brain.items[i].cost = t }
         case "state":
             brain.did = e["did"] as? Bool ?? false; brain.stopped = e["stopped"] as? Bool ?? false; brain.theirs = e["theirs"] as? Bool ?? false
-            if e["busy"] as? Bool == true { brain.phase = ["acting": Brain.Phase.acting, "asking": .asking][e["phase"] as? String ?? ""] ?? .thinking; if let d = e["doing"] as? String { brain.doing = d }; if !brain.inBox { brain.inBox = true } } else if brain.inBox { brain.job?.out = []; rest() }
+            if e["busy"] as? Bool == true { brain.phase = ["acting": Brain.Phase.acting, "asking": .asking][e["phase"] as? String ?? ""] ?? .thinking; if let d = e["doing"] as? String { brain.doing = d }; if !brain.inBox { brain.aim = ""; brain.inBox = true } } else if brain.inBox { brain.job?.out = []; rest() }
         case "files":
             let F = (e["files"] as? J ?? [:]).mapValues { $0 as? String }; brain.book.mirror(F); for (p, t) in F { kept.has[p] = t.map(Book.digest) }; if let v = e["rev"] as? Int { kept.rev = v }; save(); copy(brain.book.files()); brain.objectWillChange.send()
         case "back": brain.cameBack?()

@@ -25,22 +25,35 @@ func windows() -> [(String, CGRect, Int)] {
 func idle() -> Double { min(CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!), CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)) }
 func uptime() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
-/// Somebody is dictating: their words would land in whatever we open.
+func audio<T>(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ v: T) -> T { var a = AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), r = v, n = UInt32(MemoryLayout<T>.size); AudioObjectGetPropertyData(o, &a, 0, nil, &n, &r); return r }
+func audios(_ s: AudioObjectPropertySelector) -> [AudioObjectID] {
+    var a = AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), n: UInt32 = 0; let sys = AudioObjectID(kAudioObjectSystemObject)
+    guard AudioObjectGetPropertyDataSize(sys, &a, 0, nil, &n) == noErr, n > 0 else { return [] }; var d = [AudioObjectID](repeating: 0, count: Int(n) / 4); guard AudioObjectGetPropertyData(sys, &a, 0, nil, &n, &d) == noErr else { return [] }; return Array(d.prefix(Int(n) / 4))
+}
+/// Some program has a microphone on.
 func micInUse() -> Bool {
-    func get<T>(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ v: T) -> T { var a = AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), r = v, n = UInt32(MemoryLayout<T>.size); AudioObjectGetPropertyData(o, &a, 0, nil, &n, &r); return r }
-    var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0), n: UInt32 = 0; let sys = AudioObjectID(kAudioObjectSystemObject)
-    AudioObjectGetPropertyDataSize(sys, &a, 0, nil, &n); var d = [AudioObjectID](repeating: 0, count: Int(n) / 4); AudioObjectGetPropertyData(sys, &a, 0, nil, &n, &d)
-    return d.contains { i in
+    audios(kAudioHardwarePropertyDevices).contains { i in
         var s = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput, mElement: 0), z: UInt32 = 0
-        AudioObjectGetPropertyDataSize(i, &s, 0, nil, &z); return z > 0 && get(i, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) != 0
+        AudioObjectGetPropertyDataSize(i, &s, 0, nil, &z); return z > 0 && audio(i, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) != 0
     }
 }
+/// Which programs those are, by their path; one that does not show its path is "". Empty: macOS does not say (it can since 14.2).
+func listeners() -> [String] {
+    guard #available(macOS 14.2, *) else { return [] }
+    return audios(kAudioHardwarePropertyProcessObjectList).filter { audio($0, kAudioProcessPropertyIsRunningInput, UInt32(0)) != 0 }.map { o in
+        var b = [CChar](repeating: 0, count: 4096); return proc_pidpath(audio(o, kAudioProcessPropertyPID, pid_t(0)), &b, 4096) > 0 ? String(cString: b) : ""
+    }
+}
+/// macOS records the screen with these, and whoever makes a recording through macOS does too. What they hear is written into a film and lands in no window.
+let recorders: Set<String> = ["/usr/libexec/replayd", "/usr/sbin/screencapture", "/System/Library/CoreServices/screencaptureui.app/Contents/MacOS/screencaptureui"]
+/// `speaks`: somebody is dictating or in a call, their words would land in whatever we open. `films`: the screen is being recorded with sound. When in doubt it is somebody speaking.
+func hears(_ on: Bool, _ who: [String]) -> (speaks: Bool, films: Bool) { on ? (who.isEmpty || !recorders.isSuperset(of: who), !recorders.isDisjoint(with: who)) : (false, false) }
 
 /// Asked without the window server's help (NSWorkspace is only right while the main loop turns, which it does).
 func front() -> NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
-var micAt = 0.0, mic = false
+var micAt = 0.0, mic = false, filming = false
 func now() -> J {
-    let t = uptime(); if t - micAt > 1 { mic = micInUse(); micAt = t }
+    let t = uptime(); if t - micAt > 1 { let on = micInUse(); (mic, filming) = hears(on, on ? listeners() : []); micAt = t }
     let f = Fit(); var r: J = ["front": front()?.localizedName ?? "", "speaking": mic && !ours, "idle": idle(), "locked": locked(), "t": t]
     if let w = windows().first(where: { $0.2 == 0 && $0.1.width >= 100 && $0.1.height >= 100 }) { r["win"] = f.box(w.1) }
     return r

@@ -35,7 +35,9 @@ struct Due: Identifiable, Codable, Equatable {
     var result = "", did = "", note = "", from = "", wake = false, told = false, seen = false, at = Date(), ended: Date?
     /// `tries`: how often it could not be sent, with nothing gone out. `sure`: the person has read why it was held back and wants it all the same, so nobody judges it again.
     var tries: Int?, sure: Bool?
-    var title: String { send.map { "微信发\($0.group == true ? "到" : "给 ")\($0.who)" } ?? goal.split(whereSeparator: \.isNewline).first.map(String.init) ?? goal }
+    /// What the agent calls it, in a few words.
+    var name: String?
+    var title: String { send.map { "微信发\($0.group == true ? "到" : "给 ")\($0.who)" } ?? name ?? goal.split(whereSeparator: \.isNewline).first.map(String.init) ?? goal }
     /// Which one it is, where several go to the same person.
     var short: String { send.map { $0.file?.name ?? $0.text } ?? title }
     var over: Bool { state == .done || state == .failed || state == .unsure }
@@ -135,19 +137,19 @@ final class News {
     }
     /// The same thing twice is one thing, whoever says it: agents that hear "not yet" like to ask again, and a second one may have been given the same job. One that had failed is taken up again. One that was held
     /// back, or may have gone out, stays as it is. `new`: it was not waiting yet. `again`: the person has said that it is to go out once more, although it did already.
-    func add(_ who: String, _ goal: String, send: Due.Send? = nil, after: [Int] = [], from: String = "", wake: Bool = false, again anew: Bool = false) -> (due: Due, new: Bool) {
+    func add(_ who: String, _ goal: String, send: Due.Send? = nil, after: [Int] = [], from: String = "", wake: Bool = false, again anew: Bool = false, name: String = "") -> (due: Due, new: Bool) {
         if let d = items.first(where: { d in !d.over && (send != nil ? d.send.map { $0.same(send!) } == true : d.send == nil && d.goal == goal && d.after == after) }) { return (d, false) }
         if let s = send, let d = items.last(where: { $0.over && $0.state != .done && $0.send.map { $0.same(s) } == true }) {
             if !anew, d.state == .unsure || d.result.hasPrefix(Self.held) { return (d, false) }
             again(d.id, person: false); change(d.id) { $0.after = after; $0.from = from; $0.wake = wake; if anew { $0.sure = true; $0.at = Date() } }; return (self[d.id]!, true)
         }
-        last += 1; var d = Due(id: last, who: who, goal: goal, send: send, after: after, from: from, wake: wake); if anew { d.sure = true }; items.append(d); trim(); save(); return (d, true)
+        last += 1; var d = Due(id: last, who: who, goal: goal, send: send, after: after, from: from, wake: wake); if anew { d.sure = true }; if !name.isEmpty { d.name = name }; items.append(d); trim(); save(); return (d, true)
     }
     func change(_ id: Int, _ f: (inout Due) -> Void) { guard let i = items.firstIndex(where: { $0.id == id }) else { return }; let was = items[i].over; f(&items[i]); if items[i].over, !was { items[i].ended = Date(); let d = items[i]; save(); ended(d) } else { save() } }
     /// The person's click, for what stands there now.
     func allow(_ id: Int, _ on: Bool) { change(id) { $0.yes = on ? $0.send : nil } }
     /// Words changed by the person: the yes has to be given anew.
-    func reword(_ id: Int, _ t: String) { change(id) { if $0.send != nil { $0.send!.text = t; $0.yes = nil } else { $0.goal = t } } }
+    func reword(_ id: Int, _ t: String) { change(id) { if $0.send != nil { $0.send!.text = t; $0.yes = nil } else { $0.goal = t; $0.name = nil } } }
     /// Takes them off. What waited for one that was done needs not wait any more; for one that did not work it still may not go on.
     private func forget(_ g: Set<Int>) {
         let fine = Set(items.filter { g.contains($0.id) && $0.state == .done }.map(\.id)); for i in g { try? FileManager.default.removeItem(atPath: shot(i)) }

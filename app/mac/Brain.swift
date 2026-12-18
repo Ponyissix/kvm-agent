@@ -9,6 +9,7 @@ private let sending: J = ["to": ["type": "string", "description": "对方在微�
     "text": ["type": "string", "description": "要发的原文，一行。一个字都不会改"] as J, "file": ["type": "string", "description": "要发的一个文件，写完整路径"] as J]
 let taskTool: J = ["name": "task", "description": "把一整件事交给这台电脑上的操作员（一个快模型，用真键盘真鼠标），它自己看屏幕、做完、核对，再把结果和截图交回来。要办一件完整的事时优先用它，比自己一步步 look、do 快得多。自己只要看一眼或按一两下时，才用 look 和 do。用户正在用键盘鼠标时，这件事会排进清单、给你一个号，等他走开再做；不急的事直接填 when: away。要在微信上给人或群发话、发文件，用 send 写清发给谁和原文：用户可以提前放行，他不在时也能发出去。已经排进清单的事不要自己用 do 另做一遍，会做两次：用户说现在就办，填它的 number 和 act: now；真的用别的办法办成了，填 act: sent 销掉。发送、发布、删除、付款这类按钮，按用户在 KVMBox 里设的权限来：弹出确认框等他本人点头，两分钟没人点就停在那一步交回；或者不再问，直接按。所以只交代他真要做的事。超过 50 秒会先返回「还在做」，不填 goal 再调一次就是接着等。", "inputSchema": ["type": "object", "properties": [
     "goal": ["type": "string", "description": "要办成什么，写具体：在哪个程序、找谁或找什么、内容原文、做到哪一步算完。它看不到你们的对话。不填 = 接着等上一件"] as J,
+    "title": ["type": "string", "description": Level.about] as J,
     "when": ["type": "string", "enum": ["auto", "now", "away"], "description": "auto（不填就是它）：用户没在用键盘鼠标就现在做，在用就排队。now：他正等着看结果，现在就做。away：不急，等他走开再做"] as J,
     "send": ["type": "object", "required": ["to"], "description": "用微信发一句话、一个文件，或者两样一起发时填，goal 可以不填。两样都有时文件先发", "properties": sending] as J,
     "after": ["type": "array", "items": ["type": "integer"], "description": "要等清单里哪几件做成了才做，填它们的号。有一件没做成，这件就不做"] as J,
@@ -81,6 +82,8 @@ let markTool: J = ["name": "mark", "description": "在屏幕上画标注给用�
     let book = Book(); var lesson = Lesson(), sofar = Lesson(), later: DispatchWorkItem?, wise = ""
     /// `did`: the keyboard and the mouse were used for it, not only looked. `theirs`: another agent handed it over and gets the answer.
     var did = false, theirs = false
+    /// What is being done, in a few words, for the chip: it stands there all the while, over the step.
+    var aim = ""
     /// Set while something from the list is being done and the person is away (Away.swift). `gate`: what it is told at a button that sends, deletes or pays, nobody is there to ask. `cameBack`: a hand was on the mouse. `queued`: puts something on the list.
     /// The icons of a program are being learned (Icons.swift): what the chip says meanwhile; empty until the picture is taken, so that the chip is not in it. `learnt`: what came of it.
     @Published var survey: String?; var learnt: ((String, Bool) -> Void)?
@@ -149,7 +152,7 @@ let markTool: J = ["name": "mark", "description": "在屏幕上画标注给用�
         guard ready else { show(.note, "请填写 \(of.name) 密钥"); return }
         // between two things, never in the middle of one: the maker's cache only holds as long as nothing earlier changes. Right after an answer everything stays, for 「那第二个呢」
         let k = kept(); if k.old { show(.note, "已开始新对话") }; if k.msgs.isEmpty { used = 0 }; msgs = k.msgs; before = k.before
-        later?.cancel(); sofar = lesson; let from = uptime(); pending = [t]; let was = stopped; stopped = false; did = false; theirs = false; bill = lost; lost = Bill(); line.trace.fresh(); task = Task { await self.run(was, a); self.settle(); self.wrap(uptime() - from); self.task = nil; self.phase = .rest; self.doing = ""; self.ended = uptime(); if !self.pending.isEmpty && !self.stopped { let p = self.pending.joined(separator: "\n"); self.pending = []; self.items.removeAll { $0.who == .me && $0.text == p }; self.say(p, own: self.spoken) } }
+        aim = Talk.headline(t); later?.cancel(); sofar = lesson; let from = uptime(); pending = [t]; let was = stopped; stopped = false; did = false; theirs = false; bill = lost; lost = Bill(); line.trace.fresh(); task = Task { await self.run(was, a); self.settle(); self.wrap(uptime() - from); self.task = nil; self.phase = .rest; self.doing = ""; self.ended = uptime(); if !self.pending.isEmpty && !self.stopped { let p = self.pending.joined(separator: "\n"); self.pending = []; self.items.removeAll { $0.who == .me && $0.text == p }; self.say(p, own: self.spoken) } }
     }
     /// What is still there of the conversation when something new is said now.
     func kept() -> (msgs: [J], before: String, old: Bool) {
@@ -166,15 +169,15 @@ let markTool: J = ["name": "mark", "description": "在屏幕上画标注给用�
 
     // ---- another agent (any that speaks MCP) hands something over ----
     /// Same round as with the person, in a conversation of its own. The person sees it, can say something in between and can stop it. Answers within 50 seconds, because some agents do not wait longer than a minute.
-    func hand(_ goal: String, _ who: String, _ picture: Bool) async -> [J] {
+    func hand(_ goal: String, _ who: String, _ picture: Bool, title: String = "") async -> [J] {
         let text = { (t: String) -> [J] in [["type": "text", "text": t]] }
-        if let seat, boxed, task == nil, goal.isEmpty ? job != nil && job?.out?.isEmpty != false : !busy && yesno == nil { return await seat.hand(goal, who, picture) }
+        if let seat, boxed, task == nil, goal.isEmpty ? job != nil && job?.out?.isEmpty != false : !busy && yesno == nil { return await seat.hand(goal, who, picture, title) }
         if goal.isEmpty { if job == nil { return text("现在没有交给我的事。填 goal 说要办什么") } }
         else {
             if !busy, yesno != nil { return text("没有动：屏幕上还有一个确认框等用户点，等一会儿再来") }
             if busy { return text(onJob ? "没有动：上一件还没做完。不填 goal 再调一次，就是等它做完" : "没有动：我正在替用户做别的事，等一会儿再来") }
             guard ready else { return text("没有动：还没填大模型的钥匙。请用户点菜单栏的图标，在设置里填；填之前你可以自己用 look 和 do") }
-            there = nil; leave(); study(); let keep = msgs, n = used, old = wise, now = era; lesson.who = who; msgs = []; used = 0; stopped = false; trail = []; thoughts = 0; did = false; theirs = true; bill = Bill(); job = Job(who: who, goal: goal); line.trace.fresh(); face(true); show(.me, "\(who) 交来：\(goal)")
+            aim = title.isEmpty ? Talk.headline(goal) : title; there = nil; leave(); study(); let keep = msgs, n = used, old = wise, now = era; lesson.who = who; msgs = []; used = 0; stopped = false; trail = []; thoughts = 0; did = false; theirs = true; bill = Bill(); job = Job(who: who, goal: goal); line.trace.fresh(); face(true); show(.me, "\(who) 交来：\(goal)")
             pending = ["（这件事是 \(who) 替用户交代的。对方看不到屏幕和过程，只看到你最后一句，所以最后一句把结果说完整，用「做完了：」或「没做成：」开头；要读的内容也写在里面。一个办法不行就换一个，再不行就停下来说清卡在哪。）\n" + goal]
             task = Task {
                 var t = ""; repeat { await self.run(false) } while !self.pending.isEmpty && !self.stopped && !self.late

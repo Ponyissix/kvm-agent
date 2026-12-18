@@ -43,7 +43,9 @@ enum Door {
     @Published private(set) var mode = Mode.here { didSet { if mode != oldValue { changed() } } }
     /// `left`: seconds until it begins. `at` of `of`: which one is being done. `note`: why nothing happens although something could be done.
     @Published private(set) var left = 0; @Published private(set) var at = 0; @Published private(set) var of = 0; @Published private(set) var note = ""
+    /// `aim`: the one that is being done, the chip says it all the while. `doing`: what there is to say about it besides the step.
     @Published private(set) var doing = "" { didSet { if doing != oldValue { changed() } } }
+    @Published private(set) var aim = "" { didSet { if aim != oldValue { changed() } } }
     let queue: Queue, brain: Brain, line: Line, witness: Witness
     /// This one only, now, while the person is there: they have told an agent so. Then a hand on the mouse does not call it off before it begins, the box waits until they pause and stops when they go on.
     private var solo: Int?; private var spoken: Set<Int> = []
@@ -52,7 +54,7 @@ enum Door {
     /// The chip has to be looked at again; the person is back and this is what there is to say; is the person saying something to KVMBox just now?
     var changed: () -> Void = {}, greet: (String) -> Void = { _ in }, heard: () -> Bool = { false }
     // what the tests pretend
-    var quiet: () -> Double = { idle() }; var shut: () -> Bool = { locked() }; var lock: () -> Void = { lockScreen() }; var film: () -> Bool = { watched() }; var speaking: () -> Bool = { mic && !ours }; var word: () async -> String? = { await Vault.read(Door.id) }; var key: () -> Bool = { Door.there }; var listens = true  // one var each, see check.py
+    var quiet: () -> Double = { idle() }; var shut: () -> Bool = { locked() }; var lock: () -> Void = { lockScreen() }; var film: () -> Bool = { watched() }; var speaking: () -> Bool = { mic && !ours }; var taped: () -> Bool = { filming }; var word: () async -> String? = { await Vault.read(Door.id) }; var key: () -> Bool = { Door.there }; var listens = true  // one var each, see check.py
     /// `gone`: they said so. `grace`: until then their hand may still be on the mouse. `back`: a hand came while it worked. `opened`: the screen was locked and we opened it.
     private(set) var gone = false, back = false, opened = false; private var grace = 0.0, until = 0.0, last = uptime(), boxed = -99.0, nudge = 0.0, nudged = 0.0, report = "", stuck = "", held = false, opening = false, warm = false, tries = 0, stalls = 0, pause = 0.0, upload = 0.0
     private var ears: [Any] = [], timer: Timer?; private let up = Hold("PreventUserIdleSystemSleep"), lit = Hold("PreventUserIdleDisplaySleep")
@@ -107,7 +109,7 @@ enum Door {
     private func hindrance(_ closed: Bool) -> String? {
         if !line.there { return "盒子未连接" }; if brain.busy || brain.question != nil || line.watching { return "等待当前任务完成" }; if !gone, uptime() - line.used < Self.calm { return "Agent 操作中，稍后执行" }
         if heard() || speaking() { return "检测到语音，暂不执行" }; if closed, !stuck.isEmpty { return stuck }; if uptime() < pause { return closed ? "解锁失败，稍后重试" : "执行失败，稍后重试" }; if closed { return !key() ? "已锁屏，未保存开机密码" : line.known ? nil : "已锁屏，需手动解锁" }
-        return !gone && film() ? "正在播放或会议中，暂不执行" : nil
+        return gone ? nil : film() ? "正在播放或会议中，暂不执行" : taped() ? "正在录屏，暂不执行" : nil
     }
     /// The tick on the sign goes by itself once they have been here for a minute: it does not wait for the list to be opened or emptied.
     static var linger = 60; private var shown = 0
@@ -138,7 +140,7 @@ enum Door {
     private func run() async {
         lit.on = true; up.on = true; if shut(), !(await unlock()) { finish(); return }
         while !back, !shut(), let d = next {
-            at += 1; of = max(of, at); doing = "\(at)/\(of) \(d.title)"; queue.change(d.id) { $0.state = .running; $0.note = "" }
+            at += 1; of = max(of, at); aim = (of > 1 ? "\(at)/\(of) " : "") + (d.send == nil && d.name == nil ? Talk.headline(d.goal) : d.title); doing = ""; queue.change(d.id) { $0.state = .running; $0.note = "" }
             var (s, t) = d.send != nil ? await message(d, d.send!) : await job(d); if s == .running { s = .waiting }; if s != .done, let x = d.send, queue.out(x, since: d.at)?.sure == true { s = .done; t = "已发送" }  // the box has seen it go, whatever became of its answer
             queue.change(d.id) { $0.state = s; if s == .waiting { $0.note = t } else { $0.result = t; $0.did = "" } }
             if s != .waiting { stalls = 0 } else if !back, queue.ready.contains(where: { $0.id == d.id }) { stalls += 1; pause = uptime() + min(60 * pow(2, Double(stalls - 1)), 1800); break }  // it could not even begin: not again at once
@@ -148,7 +150,7 @@ enum Door {
     private func finish() {
         if opened { opened = false; lock() }; lit.on = false; gone = false; solo = nil; brain.gate = nil; brain.cameBack = nil; let F = queue.fresh, done = F.filter { $0.state == .done }.count, bad = F.count - done, rest = queue.open.count
         let l = [done > 0 ? "已完成 \(done) 项" : "", bad > 0 ? "\(bad) 项未完成" : "", rest > 0 ? "剩余 \(rest) 项" : ""].filter { !$0.isEmpty }, t = F.isEmpty ? back && at > 0 ? "已暂停，剩余 \(rest) 项" : stalls > 0 && rest > 0 ? "未完成，稍后重试" : "" : (back ? "已暂停，" : "") + l.joined(separator: "，")
-        doing = ""; at = 0; mode = .here; if back { if !t.isEmpty { greet(t) } } else { report = t }; back = false; last = uptime(); tick()
+        doing = ""; aim = ""; at = 0; mode = .here; if back { if !t.isEmpty { greet(t) } } else { report = t }; back = false; last = uptime(); tick()
     }
     private func unlock() async -> Bool {
         doing = "正在解锁"; opening = true; defer { opening = false }; guard let w = await word(), !w.isEmpty else { stuck = "无法读取开机密码，请重新保存"; return false }
@@ -227,7 +229,7 @@ enum Door {
         if when == "away" || !after.isEmpty || s != nil {} else if let twin, when == "now" { if let no = await now(twin, c.who) { return say(no) }; return await how(twin, true) } else if mode == .working { why = "队列里的事正在做。" } else if when == "now" { return nil } else {
             let t = uptime(); while !brain.busy, still < 2, uptime() - t < 10 { try? await Task.sleep(nanoseconds: 200_000_000) }; if brain.busy { return nil }; if still >= 2, !shut() { guard let twin else { return nil }; if let no = await now(twin, c.who) { return say(no) }; return await how(twin, true) }; why = shut() ? "电脑锁着。" : "用户正在用键盘鼠标。"
         }
-        let (d, new) = queue.add(c.who, goal.isEmpty ? "微信发给 \(s!.who)：\(s!.what)" : goal, send: s, after: after, from: c.home, wake: a["wake"] as? Bool == true, again: anew); if d.over { return await how(d.id, false) }
+        let (d, new) = queue.add(c.who, goal.isEmpty ? "微信发给 \(s!.who)：\(s!.what)" : goal, send: s, after: after, from: c.home, wake: a["wake"] as? Bool == true, again: anew, name: words(a["title"]).split(whereSeparator: \.isNewline).joined(separator: " ")); if d.over { return await how(d.id, false) }
         if s != nil, when == "now", after.isEmpty { if let no = await now(d.id, c.who) { return say(no + "。已经排进清单：#\(d.id)，用户走开后自动做") }; return await how(d.id, true) }; tick()
         let wakes = c.who == "Codex" && UUID(uuidString: c.from) != nil && Self.codex() != nil, mine = (Bundle.main.executablePath ?? "KVMBox").replacingOccurrences(of: "'", with: "'\\''"), first = queue.hurdle(d).map { $0 == Queue.asks ? "会发出去的是：发给 \(s!.who)，「\(s!.what)」。要用户在任务列表里点了「确认发送」才会发，告诉他一声。" : $0 + "。" } ?? ""
         return say("\(why)\(new ? "排上了" : "已经排过了")：#\(d.id)「\(d.title)」。\(first)用户离开键盘鼠标 \(Self.after / 60) 分钟，或者说自己走开了，就自动做。不用等，也不要再交一遍，可以结束这一轮。\(c.home.isEmpty ? "" : "结果在你下次用 KVMBox 时告诉你，")想问进度就填 number: \(d.id)。" + (a["wake"] as? Bool == true && !wakes ? "要等它做完接着干，就在后台运行这条命令，它做完才退出：'\(mine)' wait \(d.id)。你那边不能在后台跑命令，就过一阵填 number 再问" : ""))

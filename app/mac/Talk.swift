@@ -30,8 +30,8 @@ var ours = false
     let line: Line, marks = Marks(), brain: Brain, bar: Bar, chip: NSPanel; var ear: Any?, item: NSStatusItem?, hot: EventHotKeyRef?, esc = 0.0, touched = 0.0, spot: CGPoint?, placing = false, seen: AnyCancellable?, hush: DispatchWorkItem?
     @Published var typed = "" { didSet { touched = uptime() } }
     @Published var listening = false; @Published var hearing = "" { didSet { arrange() } }; @Published var level: Float = 0; @Published var settings = false { didSet { if settings { led = true } else { if taking { taking = false }; keys = "" } } }; @Published var focus = 0; @Published var pack = false; @Published var wait = ""; @Published var working = false
-    /// `past`: the whole conversation is shown. `tell`: the last answer is. `now`: what the chip says; `still`: that is what came of it, nothing is being done any more.
-    @Published var past = false; @Published var tell = false; @Published var now = ""; @Published var still = false; @Published var over = false; @Published var ripe = false
+    /// `past`: the whole conversation is shown. `tell`: the last answer is. `aim`: the thing that is being done, over the step, as long as it is being done. `now`: what the chip says; `still`: that is what came of it, nothing is being done any more.
+    @Published var past = false; @Published var tell = false; @Published var now = ""; @Published var aim = ""; @Published var still = false; @Published var over = false; @Published var ripe = false
     /// `more`: the chip says only how it stands, a click shows the whole of it. `waits`: it is a question nobody has answered. `fine`, `poor`: how the last thing went.
     @Published var more = false; @Published var waits = false; @Published var leads = false; var fine = false, poor = false
     /// The line to type in. It is there only when the person called for it, never by itself: not under an answer, not while the microphone is on, not after the settings.
@@ -64,7 +64,7 @@ var ours = false
         line.watched = { on in DispatchQueue.main.async { self.working = on; self.marks.follow(on); if on { self.away = true; self.done = "" } else if !self.brain.busy { self.brain.doing = ""; if self.done.isEmpty { self.done = self.due } }; self.arrange() } }
         seen = brain.objectWillChange.sink { [weak self] in DispatchQueue.main.async { self?.arrange() } }; marks.changed = { [weak self] in self?.place() }; marks.nest = { [weak self] in self?.dot.tip }; marks.flown = { [weak self] in self?.arrange() }; marks.given = { [weak self] on in self?.bar.ignoresMouseEvents = !on; self?.chip.ignoresMouseEvents = !on; self?.dot.pin.ignoresMouseEvents = !on; if env["KVM_TRY"] != nil { print(String(format: "%.2f pointer %@ %.0f,%.0f", uptime(), on ? "back with the person" : "with the box", NSEvent.mouseLocation.x, NSEvent.mouseLocation.y)) } }
         brain.free = { while self.bar.isKeyWindow { if !self.writing { self.release(); break }; try? await Task.sleep(nanoseconds: 100_000_000) } }
-        line.point = { await self.brain.point($0, $1) }; line.task = { g, w, p in self.fit(); return await self.brain.hand(g, w, p) }; line.dropped = { if self.later.mode == .working { return }; if self.brain.onJob { self.brain.halt() } else if !self.brain.busy { self.brain.answer(false) } }; line.allow = { s, w in await self.brain.allow(s, w) }
+        line.point = { await self.brain.point($0, $1) }; line.task = { g, w, p, n in self.fit(); return await self.brain.hand(g, w, p, title: n) }; line.dropped = { if self.later.mode == .working { return }; if self.brain.onJob { self.brain.halt() } else if !self.brain.busy { self.brain.answer(false) } }; line.allow = { s, w in await self.brain.allow(s, w) }
         line.waits = { a, c in await self.later.ask(a, c) }; let news = later.queue.news; line.fresh = { news.take($0) }; later.heard = { !self.hearing.isEmpty }; later.changed = { [weak self] in DispatchQueue.main.async { self?.arrange() } }
         later.greet = { t in self.done = t; self.fine = true; self.poor = false; self.due = ""; self.tells = true; self.last = 30; self.arrange(); self.linger() }; dot.setup = { self.deep = !self.settings; self.setup() }; dot.menu = { [weak self] in self?.item?.menu }
         brain.queued = { i in
@@ -140,7 +140,7 @@ var ours = false
         let busy = brain.busy, ask = brain.question != nil; if ask != asked { asked = ask; ripe = false; if ask { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.ripe = self.asked } } }
         if busy != was { was = busy; if busy { if !brain.theirs || !bar.isKeyWindow { away = true }; tell = false; hush?.cancel(); done = ""; if !brain.theirs { due = "" } } else { finish() } }; if away, !busy, !working { away = false }; marks.keep(busy)
         let on = later.mode == .working, soon = later.mode == .counting; dot.hidden = on || busy || working; dot.lent = working || marks.out
-        let a = ask || wanted && !away && done.isEmpty && (box || settings || tell || past), c = !a && (working || busy && away || on || soon || !done.isEmpty || listening || brain.survey?.isEmpty == false); if c { let s = saying(), q = !done.isEmpty && hearing.isEmpty || !busy && !working && !on && !soon; if s != now { now = s }; if q != still { still = q }; let r = q && hearing.isEmpty && !done.isEmpty, m = r && step.map({ $0.0 == done }) != true && (tells || done.trimmingCharacters(in: CharacterSet(charactersIn: " 。")) != s), w = r && !due.isEmpty && done == due; if m != more { more = m }; let g = r && step.map { $0.0 == done } == true; if g != leads { leads = g }; if w != waits { waits = w } }
+        let a = ask || wanted && !away && done.isEmpty && (box || settings || tell || past), c = !a && (working || busy && away || on || soon || !done.isEmpty || listening || brain.survey?.isEmpty == false); if c { let s = saying(), x = task(); if x != aim { aim = x }; let q = !done.isEmpty && hearing.isEmpty || !busy && !working && !on && !soon; if s != now { now = s }; if q != still { still = q }; let r = q && hearing.isEmpty && !done.isEmpty, m = r && step.map({ $0.0 == done }) != true && (tells || done.trimmingCharacters(in: CharacterSet(charactersIn: " 。")) != s), w = r && !due.isEmpty && done == due; if m != more { more = m }; let g = r && step.map { $0.0 == done } == true; if g != leads { leads = g }; if w != waits { waits = w } }
         if a { chip.orderOut(nil); if !bar.isVisible { place(); bar.orderFrontRegardless() } } else if bar.isVisible { bar.wants = false; bar.orderOut(nil); over = false }  // a window that is gone does not tell that the mouse left it
         if c { if !chip.isVisible { pin(); chip.orderFrontRegardless() } } else if chip.isVisible { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { if !self.working && self.later.mode == .here && !(self.brain.busy && self.away) && self.done.isEmpty && !self.listening && (self.brain.survey ?? "").isEmpty { self.chip.orderOut(nil); self.over = false; self.report() } } }  // another agent gives one round after the other
         report()
@@ -166,19 +166,30 @@ var ours = false
     }
     func windowDidMove(_ n: Notification) { if !placing, NSEvent.pressedMouseButtons & 1 == 1 { spot = CGPoint(x: bar.frame.midX, y: bar.frame.maxY); report() } }
     /// The chip and the bar stand in the same place, a little below the menu bar as with Skydive. They lie over the window that is worked on there, so the box is told where and leaves it out.
-    static let gap: CGFloat = 16, tall: CGFloat = 30, short: CGFloat = 260, long: CGFloat = 460
+    static let gap: CGFloat = 16, tall: CGFloat = 30, high: CGFloat = 38, short: CGFloat = 260, long: CGFloat = 460
     func report() {
         guard let f = NSScreen.screens.first else { return }; let top = f.visibleFrame.maxY - Self.gap, dots = { (r: NSRect) in Fit().box(CGRect(x: r.minX, y: f.frame.maxY - r.maxY, width: r.width, height: r.height).insetBy(dx: -3, dy: -3)) }
-        let z = { (w: CGFloat) in dots(NSRect(x: f.frame.midX - w / 2, y: top - Self.tall, width: w, height: Self.tall)) }  // always as wide as it may become: a word more or less in it is no change of the screen
-        line.ours(z(Self.short), chip.isVisible ? z(still ? Self.long : Self.short) : bar.isVisible ? dots(bar.frame) : [])
+        let z = { (w: CGFloat, h: CGFloat) in dots(NSRect(x: f.frame.midX - w / 2, y: top - h, width: w, height: h)) }  // always as wide as it may become: a word more or less in it is no change of the screen
+        line.ours(z(Self.short, Self.high), chip.isVisible ? still ? z(Self.long, Self.tall) : z(Self.short, Self.high) : bar.isVisible ? dots(bar.frame) : [])
     }
     func pin() {
         guard let f = NSScreen.screens.first, little.width > 10 else { return }; let s = little
         chip.setFrame(NSRect(x: (f.frame.midX - s.width / 2).rounded(), y: f.visibleFrame.maxY - Self.gap - s.height, width: s.width, height: s.height), display: true); mini.frame = NSRect(origin: .zero, size: s); report()
     }
+    /// What is being done, from beginning to end: the steps alone do not tell. Empty when nobody knows, or when the chip has something else to say.
+    func task() -> String {
+        if !hearing.isEmpty || listening && until { return "" }; if later.mode == .working { return later.aim }; if !done.isEmpty { return "" }
+        return brain.busy ? brain.aim : working ? line.aim : ""
+    }
+    /// The first thing that is said about it, when nobody has given it a name.
+    nonisolated static func headline(_ t: String) -> String {
+        let l = t.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? "", s = l.replacingOccurrences(of: "^(请你?|麻烦你?)?(帮我|帮忙)", with: "", options: .regularExpression)
+        let cut = { (x: String, at: String, least: Int) -> String in x.indices.dropFirst(least).first { at.contains(x[$0]) }.map { String(x[..<$0]) } ?? x }
+        let a = cut(s, "。；！？;!?", 1); return (a.count > 16 ? cut(a, "，：", 4) : a).trimmingCharacters(in: .whitespaces)
+    }
     func saying() -> String {
-        let mic = opening ? "正在启动麦克风" : "正在聆听"; if !hearing.isEmpty { return hearing }; if listening, until { return mic }; if later.mode == .working { return later.doing }; if later.mode == .counting { return "\(later.left) 秒后开始 \(later.queue.going.count) 项任务" }
-        if !done.isEmpty { return tells || own == done ? done : Self.brief(done, did: fine, bad: poor) }; let d = brain.doing; if !brain.busy, !working, !listening, let s = brain.survey { return s }; if !brain.busy, !working { return mic }; if d.isEmpty { return brain.busy && brain.phase != .acting ? "正在思考" : "正在执行" }
+        let mic = opening ? "正在启动麦克风" : "正在聆听"; if !hearing.isEmpty { return hearing }; if listening, until { return mic }; if later.mode == .working, !later.doing.isEmpty { return later.doing }; if later.mode == .counting { return "\(later.left) 秒后开始 \(later.queue.going.count) 项任务" }
+        if !done.isEmpty, later.mode != .working { return tells || own == done ? done : Self.brief(done, did: fine, bad: poor) }; let d = brain.doing; if !brain.busy, !working, !listening, let s = brain.survey { return s }; if !brain.busy, !working, later.mode != .working { return mic }; if d.isEmpty { return brain.busy && brain.phase != .acting ? "正在思考" : "正在执行" }
         return Self.plain(d, names: true)
     }
     nonisolated static let words = ["open": "打开 ", "url": "打开网页 ", "click": "点击 ", "at": "点击位置 ", "fill": "填写 ", "paste": "输入：", "key": "按键 ", "wait": "等待出现 ", "gone": "等待消失 ", "find": "查找 ", "down": "向下滚动 ", "up": "向上滚动 ", "left": "向左滚动 ", "right": "向右滚动 ", "drag": "拖动 ", "sleep": "等待 ", "chat": "会话 ", "close": "关闭 ", "quit": "退出 "]
@@ -298,12 +309,15 @@ struct Chip: View {
         HStack(spacing: 7) {
             HStack(spacing: 6) {
                 if t.listening && (t.until || t.still || !t.hearing.isEmpty) { Image(systemName: "waveform").font(.system(size: 11, weight: .bold)).foregroundStyle(amber) } else { Arrow().fill(amber).frame(width: 11, height: 11) }
-                Text(verbatim: t.now).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(t.hearing.isEmpty ? .tail : .head).foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 0) {
+                    if !t.aim.isEmpty { Text(verbatim: t.aim).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.tail).foregroundStyle(.white) }
+                    Text(verbatim: t.now).font(.system(size: t.aim.isEmpty ? 12 : 10, weight: .medium)).lineLimit(1).truncationMode(t.hearing.isEmpty ? .tail : .head).foregroundStyle(.white.opacity(t.aim.isEmpty ? 1 : 0.65))
+                }
                 if t.more || t.leads { Image(systemName: t.leads ? "chevron.right" : "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.white.opacity(0.55)) }
-            }.contentShape(Rectangle()).onTapGesture { t.read() }
+            }.contentShape(Rectangle()).onTapGesture { t.read() }.help(t.aim)
             if t.listening { knob("mic.fill", "关闭麦克风") { t.hear() } }
             if !t.still { knob("stop.fill", "停止（双击 Esc）") { t.stop() } } else if t.waits { knob("xmark", "关闭") { t.shut() } }
-        }.padding(.leading, 11).padding(.trailing, t.still && !t.waits && !t.listening ? 12 : 6).frame(height: Talk.tall).frame(maxWidth: t.still && (!t.hearing.isEmpty || t.leads) ? Talk.long : Talk.short).modifier(Dark()).onHover { t.over = $0 }
+        }.padding(.leading, 11).padding(.trailing, t.still && !t.waits && !t.listening ? 12 : 6).frame(height: t.aim.isEmpty ? Talk.tall : Talk.high).frame(maxWidth: t.still && (!t.hearing.isEmpty || t.leads) ? Talk.long : Talk.short).modifier(Dark()).onHover { t.over = $0 }
     }
     func knob(_ i: String, _ n: String, _ f: @escaping () -> Void) -> some View {
         Button(action: f) { Image(systemName: i).font(.system(size: 8, weight: .bold)).foregroundStyle(.white).frame(width: 18, height: 18).background(Circle().fill(.white.opacity(0.18))).contentShape(Circle()) }.buttonStyle(.plain).help(n).accessibilityLabel(n)
@@ -317,7 +331,7 @@ struct Face: View {
         VStack(spacing: 8) {
             if t.settings && b.question == nil { Settings(b: b, t: t, close: { t.close() }, leave: { t.leave() }, keep: { t.keep = $0 }, up: { t.up = $0 }).modifier(Card()) } else {
                 if b.question == nil && t.box { slim }
-                if b.question == nil && t.box && b.busy { Text(t.saying()).font(.system(size: 12)).lineLimit(1).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 5).frame(maxWidth: 300).fixedSize(horizontal: true, vertical: false).background(.regularMaterial, in: Capsule(style: .circular)).overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.12))) }
+                if b.question == nil && t.box && b.busy { HStack(spacing: 8) { if !t.task().isEmpty { Text(verbatim: t.task()).foregroundStyle(.primary) }; Text(t.saying()).foregroundStyle(.secondary).layoutPriority(1) }.font(.system(size: 12)).lineLimit(1).padding(.horizontal, 12).padding(.vertical, 5).frame(maxWidth: 300).fixedSize(horizontal: true, vertical: false).background(.regularMaterial, in: Capsule(style: .circular)).overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.12))) }
                 if t.past && !b.items.isEmpty { past.modifier(Card()) } else if t.tell, b.question == nil, let l = last {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .top, spacing: 4) {
