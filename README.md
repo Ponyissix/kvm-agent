@@ -12,7 +12,7 @@ Say what you want, or let your agent hand it over; the box does it and gives the
 
 **An open-source alternative to Skydive, with the hands outside the computer.** That is why it can work at the locked screen, and why the agent and the model are your choice. [What is different](#how-it-differs-from-skydive)
 
-**It has an open MCP interface, so any agent can use it**: Claude Code, Codex, Cursor, Gemini CLI, or one you wrote yourself. [How to connect](#connect-your-agent)
+**It has an open MCP interface, so any agent can use it**: Claude Code, Codex, Cursor, Gemini CLI, or one you wrote yourself. It does the thinking, the box does the work. [How to connect](#connect-your-agent)
 
 **It is an open-source hardware design.** A small Linux board watches the screen over HDMI and acts as a keyboard and mouse over USB. The computer gets a small app, KVMBox, which the board brings along. Choose the board and the parts yourself: [the idea and what it takes](#the-hardware).
 
@@ -25,11 +25,15 @@ Say what you want, or let your agent hand it over; the box does it and gives the
 
 ## See it work
 
-https://github.com/user-attachments/assets/1a9ad9ec-56ea-4e13-bc4d-a621182a5645
+https://github.com/user-attachments/assets/657c6477-6a50-483a-8bd9-aeb9d4bfff29
 
-This is the whole film, 3 min 22 s; you can also [download it](media/kvm-agent.mp4). Only the part with the voice has sound. The mouse and the keys drawn at the bottom left are what it is pressing at that moment. Waiting and wrong turns are cut; chats, people's names, friends' posts, search history, the names of the apps and the password field on the lock screen are blurred.
+This is the whole film, 4 min 7 s; you can also [download it](media/kvm-agent.mp4). Only the part with the voice has sound. The mouse and the keys drawn at the bottom left are what it is pressing at that moment. Waiting and wrong turns are cut; chats, people's names, friends' posts, search history, the names of the apps and the password field on the lock screen are blurred.
 
 These are takes that worked; it does not work every time. Full permission was switched on for filming; by default it asks before it presses a send button.
+
+**Claude plans, the box does it.** First settle the plan in Claude: when a shoot day starts, when it wraps, how long it takes. Say "Go ahead", and Claude hands the jobs to the box one at a time: check the total on the calculator; once the result is back and matches the plan, write the timetable in the text editor, with a big bold title. Before filming, Claude was told to keep it short, to hand over one job at a time and which font sizes to use; that is not shown. Some waiting is cut. Any other agent works through [the same interface](#connect-your-agent).
+
+![Claude plans, the box does it](media/claude-plans.gif)
 
 **Just say it.** Say "Open the text editor and write: Friday, 3 pm, off to see the autumn leaves", and it writes the line. Say "No, make it four, not three", and it changes that. Say "Too small. Bigger, and bold", and it does that too. The voice in the film is synthetic: it came out of the speakers and back in through the microphone. The recognition and the work are real. The pauses between the sentences are cut.
 
