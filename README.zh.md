@@ -8,26 +8,36 @@
 
 你说一句话，或者让自己的 Agent 交代，它把事做完，再把结果交回来。你在用电脑时，事情先排队；你走开了，锁着屏，它也接着做。
 
+**直接开口就行。** 说「打开文本编辑，写一句」，它就写；说「不对，三点改成四点」，它就改。[看它怎么听](#看它做)
+
 **可以当 Skydive 的开源平替，只是手长在电脑外面。** 所以锁着屏它能接着做，用哪家的 Agent 和模型也由你定。[差别在哪](#跟-skydive-有什么不同)
 
 **它开放 MCP 接口，任意 Agent 都能接**：Claude Code、Codex、Cursor、Gemini CLI，或者你自己写的。想方案交给它，动手交给盒子。[怎么接](#接上你的-agent)
 
-**它是一套开源的硬件方案。** 一块小 Linux 板子，从 HDMI 看屏幕，从 USB 当键盘鼠标；电脑上再装一个小程序 KVMBox，板子里自带。板子和配件自己选，[思路和要求在这里](#硬件方案)。
+**它是一套开源的硬件方案。** 一块小 Linux 板子，用一根全功能 Type-C 接上电脑：画面从这根线进来，键盘鼠标的动作从这根线过去。电脑上再装一个小程序 KVMBox，板子里自带。板子和配件自己选，[思路和要求在这里](#硬件方案)。
 
 [English](README.md)
 
 ## 在物理层面操作软件
 
-- **看，靠视觉。** 电脑的画面从 HDMI 进盒子，盒子自己识字、找图标。软件不给接口、不说按钮在哪，它也能纯靠看来做。
-- **动，靠硬件。** 按键和点击从 USB 进电脑。电脑认到的是一套 USB 键盘鼠标，不是软件模拟的。
+- **看，靠视觉。** 电脑的画面顺着 Type-C 进盒子，盒子自己识字、找图标。软件不给接口、不说按钮在哪，它也能纯靠看来做。
+- **动，靠硬件。** 按键和点击走同一根线进电脑。电脑认到的是一套 USB 键盘鼠标，不是软件模拟的。
 - **动作像人手。** 鼠标沿着一点点弧线滑过去，起步和停下都慢一些；按键按下再松开；滚轮一格一格滚。中文先放进剪贴板，再按 ⌘V 贴上。
 - **不挑软件。** 聊天软件、网页、系统自带的程序，都是同一双眼睛、同一双手。能操作不等于每次都做成：做完它会再看一眼，对不上就停下或重来。
 
 ## 看它做
 
-https://github.com/user-attachments/assets/657c6477-6a50-483a-8bd9-aeb9d4bfff29
+**两分钟，看它能替你干什么。**
 
-这是完整的片子，4 分 07 秒，[也能下载](media/kvm-agent.mp4)，只有说话那一段有声音。左下角画的鼠标和按键，就是它那一刻在按的。等待和走错的步骤剪掉了；聊天、昵称、好友动态、搜索记录、软件的名字和锁屏上的密码框打了码。
+https://github.com/user-attachments/assets/1955c7c7-9774-4b33-b342-84b8304b0341
+
+这一条是动画，时间有缩短。片里说的「换台电脑，插过去接着干」，还没在第二台电脑上试过。
+
+**再看真的录屏。**
+
+https://github.com/user-attachments/assets/9e9ce57f-2c4b-4028-ac1f-289a032d51e2
+
+完整的录屏，4 分 07 秒，[也能下载](media/kvm-agent.mp4)，只有说话那一段有声音。左下角画的鼠标和按键，就是它那一刻在按的。等待和走错的步骤剪掉了；聊天、昵称、好友动态、搜索记录、软件的名字和锁屏上的密码框打了码。
 
 这里放的是做成的那一遍，它不是每次都能做成。录的时候开着「完全权限」；默认那一档，按「发送」之前会先问你。
 
@@ -71,8 +81,8 @@ https://github.com/user-attachments/assets/657c6477-6a50-483a-8bd9-aeb9d4bfff29
 |---|---|---|
 | 锁着屏 | 能解锁、做完、再锁上（Mac 上试过） | [用不了](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) |
 | 谁来指挥 | 任意支持 MCP 的 Agent，大模型自己选 | 在 ChatGPT 桌面版里用；短期内[不打算换别的模型](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) |
-| 怎么看、怎么动 | HDMI 看画面，USB 键盘鼠标动手；电脑上的小程序退掉，也还能看、能点 | 要在系统里给它[录屏和辅助功能权限](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) |
-| 系统 | 只要有 HDMI 和 USB；目前只在 Mac 上真用过 | [macOS 26 起](https://help.openai.com/articles/20001745)，Windows 版还没出 |
+| 怎么看、怎么动 | 一根 Type-C，看画面也走它，键盘鼠标也走它；电脑上的小程序退掉，也还能看、能点 | 要在系统里给它[录屏和辅助功能权限](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) |
+| 系统 | 有全功能 Type-C 就能接，没有的要分开接 HDMI 和 USB；目前只在 Mac 上真用过 | [macOS 26 起](https://help.openai.com/articles/20001745)，Windows 版还没出 |
 | 要什么 | 自己配一块板子，模型费按用量付；代码 MIT 开源 | ChatGPT 的 Pro 或 Business Premium 套餐 |
 
 **Skydive 更快，也不用另配硬件。** 你只在自己的 Mac 上用、人就坐在电脑前，它更省事。要在你走开、锁着屏的时候做事，或者想用自己的 Agent 和模型，再来看 KVM agent。
@@ -127,17 +137,17 @@ Skydive 那一列是 2026 年 12 月 18 日查的，以后可能会变。
 
 思路是把 Agent 的眼睛和手放在电脑外面：
 
-1. **看。** 电脑把盒子当成一台显示器，画面从 HDMI 进来。
+1. **看。** 电脑把盒子当成一台显示器，画面从 Type-C 进来。
 2. **认。** 盒子在本地识字、找图标，把画面变成一串「名字和位置」。软件肯把按钮名字告诉电脑上的 KVMBox 时，也拿来用，会快一些；不肯，就全靠看。
 3. **想。** 大模型不看图猜坐标，只说「点哪个名字」，一次给完一整串步骤。没有名字的图标才看图找，找到以后盒子会记住。
-4. **动。** 盒子从 USB 按键、移动鼠标，电脑认到的是普通的 USB 键盘和鼠标。
+4. **动。** 盒子顺着同一根线按键、移动鼠标，电脑认到的是普通的 USB 键盘和鼠标。
 5. **核对。** 做完再看一眼画面，对不上就停下或重来。
 
 自己配一套，板子要满足这些：
 
 | 要有 | 用来做什么 | 代码在哪 |
 |---|---|---|
-| HDMI 输入，能采 1920×1080 | 看屏幕 | `box/src/eye.py`、`box/src/pic.c`、`box/src/S50kvm` |
+| 能收画面的口，采得到 1920×1080：全功能 Type-C 最省事，HDMI 输入也行 | 看屏幕 | `box/src/eye.py`、`box/src/pic.c`、`box/src/S50kvm` |
 | 能当 USB 设备用的口（Linux USB gadget） | 键盘、鼠标、小 U 盘，还有跟 KVMBox 通信的串口 | `box/src/usb.sh`、`box/src/hands.py` |
 | 跑得动识字模型，最好有 AI 芯片 | 本地识字，用的是 PP-OCRv6 | `box/src/eye_ax.c`、`box/build/` 里的两个模型 |
 | Linux，Python 3.12，带 aiohttp 和 Pillow | 跑主程序 | `box/src/` 里的其他文件 |
@@ -162,7 +172,7 @@ Skydive 那一列是 2026 年 12 月 18 日查的，以后可能会变。
 
 ## 装
 
-1. 板子接好 HDMI 和 USB，装好 Linux，打开 SSH，用 `ssh-copy-id root@板子的地址` 把你电脑的公钥放进去，再把这个地址写进环境变量 `KVM_BOX`。
+1. 用全功能 Type-C 线把板子接到电脑上（没有这种口，就分开接 HDMI 和 USB），板子装好 Linux，打开 SSH，用 `ssh-copy-id root@板子的地址` 把你电脑的公钥放进去，再把这个地址写进环境变量 `KVM_BOX`。
 2. 照上面的表改好跟板子有关的几个文件，再重新编译识字和取画面的部分：`pip install ziglang`，运行 `box/src/build.sh`。板子跟我们的一样就不用改，也不用编译；我们那块的型号写在 `box/install.sh` 开头。编译要用到芯片厂的 6 个头文件，厂家不许转发，仓库里没有，名字和出处见 [THIRD-PARTY.md](THIRD-PARTY.md)。
 3. 依次运行 `app/mac/build.sh`（要 Xcode 26 以上）、`box/disk.sh`、`box/install.sh off`。要 Windows 版，就在 `box/disk.sh` 之前先运行 `ZIG=zig的路径 app/windows/build.sh`。
 

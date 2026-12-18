@@ -10,24 +10,34 @@ A small box that plugs into your computer and lets your agent work with software
 
 Say what you want, or let your agent hand it over; the box does it and gives the result back. While you are using the computer, jobs wait in a list; when you walk away, it carries on with them, even with the screen locked.
 
+**Just talk to it.** Say "Open the text editor and write a line", and it writes. Say "No, make it four, not three", and it changes that. [See it listen](#see-it-work)
+
 **An open-source alternative to Skydive, with the hands outside the computer.** That is why it can work at the locked screen, and why the agent and the model are your choice. [What is different](#how-it-differs-from-skydive)
 
 **It has an open MCP interface, so any agent can use it**: Claude Code, Codex, Cursor, Gemini CLI, or one you wrote yourself. It does the thinking, the box does the work. [How to connect](#connect-your-agent)
 
-**It is an open-source hardware design.** A small Linux board watches the screen over HDMI and acts as a keyboard and mouse over USB. The computer gets a small app, KVMBox, which the board brings along. Choose the board and the parts yourself: [the idea and what it takes](#the-hardware).
+**It is an open-source hardware design.** A small Linux board joins the computer with one full-featured USB-C cable: the picture comes in over it, and the keys and the mouse go out over it. The computer gets a small app, KVMBox, which the board brings along. Choose the board and the parts yourself: [the idea and what it takes](#the-hardware).
 
 ## Software, at the physical level
 
-- **It sees.** The computer's picture goes into the box over HDMI, and the box reads the text and finds the icons itself. When a program offers no API and does not tell where its buttons are, it works by sight alone.
-- **It acts through hardware.** Keys and clicks go into the computer over USB. The computer sees a USB keyboard and mouse, not simulated input.
+- **It sees.** The computer's picture goes into the box over USB-C, and the box reads the text and finds the icons itself. When a program offers no API and does not tell where its buttons are, it works by sight alone.
+- **It acts through hardware.** Keys and clicks go into the computer over the same cable. The computer sees a USB keyboard and mouse, not simulated input.
 - **It moves like a hand.** The mouse glides along a slight curve, slow at the start and the end; buttons and keys go down and come up again; the wheel turns notch by notch. Chinese text goes to the clipboard and is pasted with ⌘V.
 - **Any kind of program.** A chat app, a web page, a program that came with the system: the same eyes and the same hands. Being able to use a program does not mean that every job succeeds: it looks again afterwards, and stops or tries again when something is off.
 
 ## See it work
 
-https://github.com/user-attachments/assets/657c6477-6a50-483a-8bd9-aeb9d4bfff29
+**What it does for you, in two minutes.**
 
-This is the whole film, 4 min 7 s; you can also [download it](media/kvm-agent.mp4). Only the part with the voice has sound. The mouse and the keys drawn at the bottom left are what it is pressing at that moment. Waiting and wrong turns are cut; chats, people's names, friends' posts, search history, the names of the apps and the password field on the lock screen are blurred.
+https://github.com/user-attachments/assets/1955c7c7-9774-4b33-b342-84b8304b0341
+
+This one is animated, with Chinese titles, and time is shortened. Moving the box to another computer and carrying on there, as the film says, has not been tried on a second computer yet.
+
+**And the real recordings.**
+
+https://github.com/user-attachments/assets/9e9ce57f-2c4b-4028-ac1f-289a032d51e2
+
+All of it, 4 min 7 s; you can also [download it](media/kvm-agent.mp4). Only the part with the voice has sound. The mouse and the keys drawn at the bottom left are what it is pressing at that moment. Waiting and wrong turns are cut; chats, people's names, friends' posts, search history, the names of the apps and the password field on the lock screen are blurred.
 
 These are takes that worked; it does not work every time. Full permission was switched on for filming; by default it asks before it presses a send button.
 
@@ -71,8 +81,8 @@ With both, you say what you want and an AI works the computer. [Skydive](https:/
 |---|---|---|
 | Locked screen | unlocks it, does the job, locks it again (tried on a Mac) | [does not work](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) |
 | Who is in charge | any agent that speaks MCP, with the model you choose | used in the ChatGPT desktop app; [no plans for other models](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) in the short term |
-| How it sees and acts | the picture over HDMI, a USB keyboard and mouse; with our app on the computer closed it can still look and click | needs [screen recording and accessibility permissions](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) |
-| System | anything with HDMI and USB; so far only really used with a Mac | [macOS 26 or later](https://help.openai.com/articles/20001745), no Windows version yet |
+| How it sees and acts | one USB-C cable for the picture, the keyboard and the mouse; with our app on the computer closed it can still look and click | needs [screen recording and accessibility permissions](https://www.macstories.net/stories/openais-skydive-redefines-computer-use-again/) |
+| System | anything with a full-featured USB-C port, or HDMI and USB as two cables; so far only really used with a Mac | [macOS 26 or later](https://help.openai.com/articles/20001745), no Windows version yet |
 | What it takes | a board you put together yourself, and model fees by use; the code is MIT | a ChatGPT Pro or Business Premium plan |
 
 **Skydive is faster and needs no extra hardware.** If you only use it on your own Mac while you sit in front of it, it is the easier choice. KVM agent is for work that goes on while you are away and the screen is locked, or with your own agent and model.
@@ -127,17 +137,17 @@ Claude Code and Codex have done real work with it so far. The rest follows the M
 
 The idea is to keep the agent's eyes and hands outside the computer:
 
-1. **See.** To the computer the box is a monitor; the picture comes in over HDMI.
+1. **See.** To the computer the box is a monitor; the picture comes in over USB-C.
 2. **Read.** The box reads text and finds icons by itself and turns the picture into a list of names and places. Where a program is willing to tell KVMBox on the computer the names of its buttons, those are used too, which is a little quicker; where it is not, sight alone has to do.
 3. **Think.** The model does not guess coordinates from a picture. It names what to click and gives a whole list of steps at once. Only icons without a name are looked up in the picture, and the box remembers them.
-4. **Act.** The box presses keys and moves the mouse over USB. The computer sees an ordinary USB keyboard and mouse.
+4. **Act.** The box presses keys and moves the mouse over the same cable. The computer sees an ordinary USB keyboard and mouse.
 5. **Check.** It looks at the screen again afterwards, and stops or tries again when something is off.
 
 To build your own, the board needs:
 
 | What | What for | Where in the code |
 |---|---|---|
-| HDMI input, 1920×1080 | seeing the screen | `box/src/eye.py`, `box/src/pic.c`, `box/src/S50kvm` |
+| A port that takes in the picture at 1920×1080: full-featured USB-C is simplest, an HDMI input will do | seeing the screen | `box/src/eye.py`, `box/src/pic.c`, `box/src/S50kvm` |
 | A USB port that can act as a device (Linux USB gadget) | keyboard, mouse, small disk, and the serial line to KVMBox | `box/src/usb.sh`, `box/src/hands.py` |
 | Enough power for the text models, better with an AI chip | reading text locally, with PP-OCRv6 | `box/src/eye_ax.c`, the two models in `box/build/` |
 | Linux, Python 3.12 with aiohttp and Pillow | the main program | the other files in `box/src/` |
@@ -164,7 +174,7 @@ The interface is in Chinese for now.
 
 ## Install
 
-1. Connect the board's HDMI and USB, put Linux on it, enable SSH and give it your public key: `ssh-copy-id root@ADDRESS-OF-THE-BOARD`. Put that address into the environment variable `KVM_BOX`.
+1. Join the board to the computer with a full-featured USB-C cable (without such a port, use HDMI and USB), put Linux on it, enable SSH and give it your public key: `ssh-copy-id root@ADDRESS-OF-THE-BOARD`. Put that address into the environment variable `KVM_BOX`.
 2. Change the files in the table above that depend on the board, then rebuild the part that reads text and takes the pictures: `pip install ziglang`, then `box/src/build.sh`. With the same board as ours there is nothing to change or rebuild; its model is named at the top of `box/install.sh`. Building needs six header files from the chip's maker, whose licence does not allow us to pass them on; their names and source are in [THIRD-PARTY.md](THIRD-PARTY.md).
 3. Run `app/mac/build.sh` (needs Xcode 26 or later), `box/disk.sh` and `box/install.sh off`, in this order. For the Windows helper, run `ZIG=/path/to/zig app/windows/build.sh` before `box/disk.sh`.
 
