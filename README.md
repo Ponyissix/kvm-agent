@@ -1,4 +1,4 @@
-# KVM agent
+# KVM agent: the open-source hardware alternative to Skydive
 
 [中文说明](README.zh.md)
 
@@ -12,7 +12,7 @@ Say what you want, or let your agent hand it over; the box does it and gives the
 
 **Just talk to it.** Say "Open the text editor and write a line", and it writes. Say "No, make it four, not three", and it changes that. [See it listen](#see-it-work)
 
-**An open-source alternative to Skydive, with the hands outside the computer.** That is why it can work at the locked screen, and why the agent and the model are your choice. [What is different](#how-it-differs-from-skydive)
+**Unlike Skydive, it keeps its hands outside the computer.** That is why it can work at the locked screen, and why the agent and the model are your choice. [What is different](#how-it-differs-from-skydive)
 
 **It has an open MCP interface, so any agent can use it**: Claude Code, Codex, Cursor, Gemini CLI, or one you wrote yourself. It does the thinking, the box does the work. [How to connect](#connect-your-agent)
 
