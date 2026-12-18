@@ -109,7 +109,11 @@ enum Door {
         if heard() || speaking() { return "检测到语音，暂不执行" }; if closed, !stuck.isEmpty { return stuck }; if uptime() < pause { return closed ? "解锁失败，稍后重试" : "执行失败，稍后重试" }; if closed { return !key() ? "已锁屏，未保存开机密码" : line.known ? nil : "已锁屏，需手动解锁" }
         return !gone && film() ? "正在播放或会议中，暂不执行" : nil
     }
+    /// The tick on the sign goes by itself once they have been here for a minute: it does not wait for the list to be opened or emptied.
+    static var linger = 60; private var shown = 0
+    private func fade() { if !queue.fresh.contains(where: { $0.state == .done }) { shown = 0; return }; if !report.isEmpty || shut() || still > 30 { return }; shown += 1; if shown > Self.linger { shown = 0; queue.glanced() } }
     func tick() {
+        if mode != .working { fade() }
         if mode == .working { if !opening, !ears.isEmpty, !line.watching, uptime() - boxed > 2, quiet() < 0.9 { hand() }; return }; let L = queue.ready, closed = shut(); listen(!L.isEmpty || !report.isEmpty); up.on = Self.on && !L.isEmpty || uptime() < upload; if !closed { stuck = ""; tries = 0; if line.there { line.known = true } }
         if !warm, !L.isEmpty, still < 30, env["KVM_API"] == nil, !brain.boxed, brain.ready { warm = true; let i = brain.of.id; Task { _ = await Vault.read(i) } }  // while they are here: after an update the system asks them about the key, and later nobody could answer
         guard Self.on || gone, !L.isEmpty else { note = ""; calm(); return }; let need = gone ? 0 : closed ? 20 : Double(Self.after)

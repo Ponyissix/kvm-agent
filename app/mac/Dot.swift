@@ -18,10 +18,12 @@ struct Orb: View {
             .accessibilityElement().accessibilityLabel(q.open.isEmpty ? "KVMBox" : "KVMBox，\(q.open.count) 项任务").accessibilityHint("打开任务列表").accessibilityAddTraits(.isButton)
     }
     @ViewBuilder var label: some View {
-        let n = q.open.count
-        if a.mode == .counting { Tag { Text(verbatim: "\(a.left) 秒") } }
-        else if !q.fresh.isEmpty { Tag { Image(systemName: q.fresh.allSatisfy { $0.state == .done } ? "checkmark" : "exclamationmark").font(.system(size: 9, weight: .heavy)) } }
-        else if n > 0 { Tag { Text(verbatim: n > 99 ? "99+" : "\(n)") } }
+        if let s = Self.says(a, q) { Tag { HStack(spacing: 2) { if !s.text.isEmpty { Text(verbatim: s.text) }; if !s.mark.isEmpty { Image(systemName: s.mark).font(.system(size: 9, weight: .heavy)) } } } }
+    }
+    /// The seconds, else how many wait. Nothing that is finished may hide that number: the tick is there only when nothing waits. What went wrong is marked either way.
+    @MainActor static func says(_ a: Away, _ q: Queue) -> (text: String, mark: String)? {
+        if a.mode == .counting { return ("\(a.left) 秒", "") }; let n = q.open.count, F = q.fresh; if n == 0, F.isEmpty { return nil }
+        return (n > 99 ? "99+" : n > 0 ? "\(n)" : "", F.contains { $0.state != .done } ? "exclamationmark" : n > 0 ? "" : "checkmark")
     }
 }
 

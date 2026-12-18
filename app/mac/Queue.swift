@@ -159,6 +159,8 @@ final class News {
     func again(_ id: Int, person: Bool = true) { change(id) { if $0.state != .failed { $0.yes = nil }; $0.sure = person && $0.state == .failed && $0.result.hasPrefix(Self.held) ? true : nil; $0.tries = nil; $0.state = .waiting; $0.result = ""; $0.note = ""; $0.ended = nil; $0.seen = false; $0.told = false }; try? FileManager.default.removeItem(atPath: shot(id)) }
     static let held = "未发送，请确认", off = "已撤回"
     func look() { if fresh.isEmpty { return }; for i in items.indices where items[i].over { items[i].seen = true }; save() }
+    /// They have had time to see the tick. What went wrong stays until they open the list.
+    func glanced() { for i in items.indices where items[i].state == .done { items[i].seen = true }; save() }
     func sweep() { forget(Set(items.filter(\.over).map(\.id))); save() }
     private func trim() { let o = items.filter(\.over); if o.count > 30 { forget(Set(o.prefix(o.count - 30).map(\.id))) } }
     func shot(_ id: Int) -> String { shots + "/\(id).jpg" }
