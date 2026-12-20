@@ -17,6 +17,10 @@ final class Line {
     /// Where our own line lies over the screen, for the box to leave out: `zone` while it works, `mine` what is there now. Both in the box's dots.
     private var zone: [Int] = [], mine: [Int] = []
     func ours(_ z: [Int], _ m: [Int]) { lock.lock(); let new = z != zone, told = m != mine; zone = z; mine = m; lock.unlock(); if new { hello() } else if told { send(["ours": m]) } }
+    /// Where the sign lies (Marks.swift), in the box's dots; it goes along with everything the box is told about this computer.
+    private var sign: [Int]?
+    func lies(_ p: [Int]?) { lock.lock(); sign = p; lock.unlock() }
+    func told() -> J { var r = now(); lock.lock(); if let s = sign { r["sign"] = s }; lock.unlock(); return r }
     /// The assistant in the box (Seat.swift): what it says, what it asks, and that the box has just come or was started anew. `seated`: there is a window here for it. `way`: its way out to the makers.
     var mind: (J) -> Void = { _ in }, asks: (String, J) async -> Any = { _, _ in NSNull() }, greeted: () -> Void = {}, seated = false; lazy var way = Relay(self); private var far: [String: Caller] = [:]
     var there: Bool { fd >= 0 && uptime() - heard < 6 }
@@ -35,7 +39,7 @@ final class Line {
         Thread.detachNewThread { [self] in
             var last = 0.0
             while !quit {
-                if fd >= 0, watching || uptime() - last > 1.5 { last = uptime(); if AXIsProcessTrusted() != trusted { hello(); DispatchQueue.main.async { self.changed() } }; send(["now": now()]) }
+                if fd >= 0, watching || uptime() - last > 1.5 { last = uptime(); if AXIsProcessTrusted() != trusted { hello(); DispatchQueue.main.async { self.changed() } }; send(["now": told()]) }
                 usleep(watching ? 30_000 : 200_000)
             }
         }
@@ -77,7 +81,7 @@ final class Line {
             work.async { [self] in
                 var r: Any = NSNull()
                 switch q {
-                case "now": r = now()
+                case "now": r = told()
                 case "tree": r = tree()
                 case "clip": r = DispatchQueue.main.sync { (m["file"] as? String).map { clip.put(file: $0) } ?? clip.put(m["text"] as? String ?? "") }
                 case "open": r = open(m["name"] as? String ?? "")

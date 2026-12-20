@@ -66,9 +66,10 @@ final class Knob: NSView {
     let away: Away, queue: Queue, pin: NSPanel, sheet: Bar; @Published var near = false; @Published var open = false; private var seen: Set<AnyCancellable> = [], out: Any?, big = CGSize.zero, high: NSView!; let knob = Knob()
     /// The way into the settings, and the menu of a right click.
     var setup: () -> Void = {}, menu: () -> NSMenu? = { nil }
-    /// Something is being done: no list, no label. `lent`: the box is at work, and the sign is the pointer it works with.
+    /// Something is being done: no list, no label. `lent`: the sign is out, it is the pointer the box works with. `put`: it lies somewhere else now.
     @Published var hidden = false { didSet { if hidden != oldValue { arrange() } } }
     var lent = false { didSet { if lent != oldValue { arrange() } } }
+    var put: () -> Void = {}
     /// Where the tip is at rest, on the screen. Nil: the person does not want the sign.
     var tip: CGPoint? { if !Self.on { return nil }; let o = home; return CGPoint(x: o.x + Orb.tip.x, y: o.y + Orb.size.height - Orb.tip.y) }
     static var on: Bool { get { UserDefaults.standard.object(forKey: "dot") as? Bool ?? true } set { UserDefaults.standard.set(newValue, forKey: "dot") } }
@@ -76,20 +77,21 @@ final class Knob: NSView {
         away = a; queue = a.queue; pin = NSPanel(contentRect: NSRect(origin: .zero, size: Orb.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); sheet = Bar(contentRect: NSRect(x: 0, y: 0, width: 372, height: 200), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); super.init()
         if env["KVM_API"] != nil { for p in [pin, sheet] { p.alphaValue = 0; p.ignoresMouseEvents = true } } else { pin.ignoresMouseEvents = false }  // a test: nothing of it on the person's desktop
         for p in [pin, sheet] { p.level = .statusBar; p.isOpaque = false; p.backgroundColor = .clear; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary] }; pin.hasShadow = false; sheet.hasShadow = true
+        pin.animationBehavior = .none  // or macOS lets it fade for a quarter of a second, and there are two of them: this one, and the pointer that has set out from it
         let h = NSHostingView(rootView: Round(d: self, a: away, q: queue)), c = NSView(frame: NSRect(origin: .zero, size: Orb.size)); h.sizingOptions = []; h.frame = c.bounds; knob.frame = c.bounds; knob.autoresizingMask = [.width, .height]; c.addSubview(h); c.addSubview(knob); pin.contentView = c
         knob.pressed = { [weak self] in self?.toggle() }; knob.moved = { [weak self] in self?.keep() }; knob.dragged = { [weak self] in self?.close() }; knob.near = { [weak self] n in self?.near = n }; knob.menus = { [weak self] in self?.menu() }
         high = fill(sheet, List(d: self, a: away, q: queue).modifier(Hans())) { [weak self] z in self?.big = z; self?.place() }
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification).sink { [weak self] _ in self?.arrange() }.store(in: &seen)
         arrange()
     }
-    func arrange() { if hidden { close() }; if lent || !Self.on { pin.orderOut(nil) } else { if !knob.dragging { pin.setFrameOrigin(home) }; pin.orderFrontRegardless() }; place() }
+    func arrange() { if hidden { close() }; if lent || !Self.on { pin.orderOut(nil) } else { if !knob.dragging { pin.setFrameOrigin(home) }; pin.orderFrontRegardless() }; place(); put() }
     /// Where the person put it, as long as there is a screen there. At first on the right, above the Dock's corner.
     private var home: NSPoint {
         if let a = UserDefaults.standard.array(forKey: "dot at") as? [Double], a.count == 2, let v = NSScreen.screens.first(where: { $0.visibleFrame.insetBy(dx: -8, dy: -8).contains(NSPoint(x: a[0] + 24, y: a[1] + 30)) })?.visibleFrame { return NSPoint(x: max(v.minX, min(v.maxX - Orb.size.width, a[0])), y: max(v.minY, min(v.maxY - Orb.size.height, a[1]))) }
         let v = NSScreen.screens.first?.visibleFrame ?? .zero; return NSPoint(x: v.maxX - Orb.size.width - 8, y: v.minY + 96)
     }
     private func keep() {
-        let s = pin.screen ?? NSScreen.screens.first, v = s?.visibleFrame ?? .zero, p = NSPoint(x: max(v.minX, min(v.maxX - Orb.size.width, pin.frame.minX)), y: max(v.minY, min(v.maxY - Orb.size.height, pin.frame.minY))); pin.setFrameOrigin(p); UserDefaults.standard.set([p.x, p.y], forKey: "dot at"); place()
+        let s = pin.screen ?? NSScreen.screens.first, v = s?.visibleFrame ?? .zero, p = NSPoint(x: max(v.minX, min(v.maxX - Orb.size.width, pin.frame.minX)), y: max(v.minY, min(v.maxY - Orb.size.height, pin.frame.minY))); pin.setFrameOrigin(p); UserDefaults.standard.set([p.x, p.y], forKey: "dot at"); place(); put()
     }
     func toggle() { open ? close() : show() }
     func show() {

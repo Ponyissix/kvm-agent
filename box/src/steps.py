@@ -339,6 +339,14 @@ class Steps:
                 if P: return P
         return []
 
+    rests = None  # where the sign on the desktop lies, as long as the mouse has not been needed
+
+    def uncover(self):
+        """What was looked for may lie under the sign while that rests: it goes aside, once. Not before all else has failed, or it would not go straight to its work."""
+        (x, y), (x0, y0, x1, y1) = self.hands.pos, self.window()
+        if self.hands.pos != self.rests or not (x0 - 45 < x < x1 + 35 and y0 - 45 < y < y1 + 25): return False
+        self.guard(); self.hands.move(x - 60 if x > 80 else x + 60, y - 60 if y > 80 else y + 60); time.sleep(0.15); return True
+
     def where(self, want, o, T):
         """Places where this text stands: whole lines first, then parts of lines."""
         w = norm(want) or want; whole = [l for l in T if norm(l[0]) == w or (len(norm(l[0])) - len(w) in (1, 2) and norm(l[0]).endswith(w) and len(w) > 1)]; P = []
@@ -538,6 +546,7 @@ class Steps:
                 if not any(map(near, two)): two, still = [*two[-1:], b], time.monotonic()
                 elif time.monotonic() - still > calm: dead = True; break
             time.sleep(0.1)
+        if not P and not self.E and self.uncover(): P = self.where(want, o, self.text(o.get("all")))
         if not P and along and (p := self.along(want, o)): return p
         if not P and dead: self.asks(); raise Wrong(f"没等到「{want}」：画面已经 {calm} 秒一点没动，没有再等。看清屏幕上实际写的是什么；确定它晚点才会出来，就写 wait {want} | 30")
         if not P and writes(want) and (self.front() or "").lower() in WECHAT: self.asks(); raise Wrong("微信里没认出输入框：可能被别的窗口挡住了，或者打开的不是聊天。没有点")
@@ -1107,6 +1116,8 @@ class Steps:
                     if self.helper.halt > t0: return "被叫停，没有动"
                     if time.monotonic() - t0 > 40: return "有人在用电脑，等了 40 秒，没有动"
                     time.sleep(0.2)
+                self.rests = None
+                if at := (self.helper.now() or {}).get("sign"): self.hands.pos = self.rests = tuple(at)  # there the sign lies (Marks.swift), and it is our pointer: the first move begins there, not where we were last, and goes straight to what is to be clicked
                 self.began = float("inf") if alone() else time.monotonic(); k = 0
                 try:
                     while feed and (l := self.next(S, k, feed)) and re.match(r"(sleep|look)\b", l): k += 1  # only the first line after these tells where it all is to be done

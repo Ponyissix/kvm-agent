@@ -31,7 +31,7 @@ final class Marks: NSObject {
     var wipe: DispatchWorkItem?, ears: [Any] = [], born = -9.0; private(set) var rects: [CGRect] = []; var changed: () -> Void = {}
     override init() {
         panel = NSPanel(contentRect: NSScreen.screens.first?.frame ?? .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); super.init()
-        panel.level = .screenSaver; panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.ignoresMouseEvents = true; panel.hidesOnDeactivate = false; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.level = .screenSaver; panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.ignoresMouseEvents = true; panel.hidesOnDeactivate = false; panel.animationBehavior = .none; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         let v = NSView(); v.layer = top; v.wantsLayer = true; panel.contentView = v; stage.isGeometryFlipped = true; top.addSublayer(stage); stage.addSublayer(drawn); stage.addSublayer(yours); stage.addSublayer(pointer)
         // the sign itself, small (Sign.swift): the box looks at what lies under it (it leaves out 35 dots to the left of the tip, 25 above, 45 to the right and below)
         let p = Sign.path(Sign.small); for rim in [true, false] { let a = CAShapeLayer(); a.path = p; a.fillColor = rim ? nil : colour.cgColor; a.strokeColor = rim ? NSColor.white.cgColor : nil; a.lineWidth = Sign.small * 0.1; a.lineJoin = .round; pointer.addSublayer(a) }; pointer.isHidden = true
@@ -58,7 +58,7 @@ final class Marks: NSObject {
     var flown: () -> Void = {}
     /// Counts the ways there and back: one that was overtaken by the next ends nothing.
     private var way = 0
-    private(set) var home = CGPoint.zero; private var last = CGPoint.zero, seat: CGPoint?, handed = -9.0, ear: Any?, leave: DispatchWorkItem?, link: Any?, timer: Timer?
+    private(set) var home = CGPoint.zero; private var last = CGPoint.zero, seat: CGPoint?, waits = false, since: Double?, handed = -9.0, ear: Any?, leave: DispatchWorkItem?, link: Any?, timer: Timer?
     func follow(_ on: Bool) {
         if on == acting { return }; acting = on
         if on { ear = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] in self?.moved($0) }; lend(NSEvent.mouseLocation) } else { if let e = ear { NSEvent.removeMonitor(e) }; ear = nil; back(home); if !kept { gone(4) } }
@@ -66,10 +66,20 @@ final class Marks: NSObject {
     /// The assistant is not finished: its pointer stays, thinking or not.
     func keep(_ on: Bool) { if on == kept { return }; kept = on; if !on, !acting { gone(1) } }
     private func lend(_ p: CGPoint) {
-        leave?.cancel(); home = p; last = NSEvent.mouseLocation; up(); let back = way % 2 == 1 ? pointer.presentation()?.position : nil, from = back ?? (out || Self.calm ? nil : nest().map(spot)); if from != nil { seat = last }
-        quiet { if way % 2 == 1 { way += 1; pointer.removeAllAnimations() }; yours.position = spot(p); yours.isHidden = false; pointer.opacity = 1; if let s = seat { pointer.position = spot(s); pointer.isHidden = false } }
-        if let from, let s = seat { fly(from: from, to: spot(s), Sign.big / Sign.small, 1, 0.22) }  // short: the first click may come a quarter of a second after this, and then nothing of ours moves any more
-       ; if !pointer.isHidden { out = true }; CATransaction.flush(); Real.hide(true); run(); lent = true
+        leave?.cancel(); home = p; last = NSEvent.mouseLocation; waits = true; since = nil; up(); quiet { yours.position = spot(p); yours.isHidden = false; pointer.opacity = 1 }
+        CATransaction.flush(); Real.hide(true); run(); lent = true
+    }
+    /// Where the sign lies, or where the pointer stands that is still out. The box is told (Line.swift) and begins its first move there: so the sign goes straight to what is to be clicked. Before,
+    /// it went to the person's mouse first, and from there to its work. On another screen: the edge that is nearest.
+    var lies: CGPoint? {
+        if out, way % 2 == 0, !pointer.isHidden, let s = seat { return s }; guard let n = nest(), let f = NSScreen.screens.first?.frame else { return nil }
+        return CGPoint(x: max(f.minX, min(f.maxX - 1, n.x)), y: max(f.minY + 1, min(f.maxY, n.y)))
+    }
+    /// The box moves the mouse for the first time since it has it. The sign gets up from where it lies and is the pointer from here on; on the way it only grows smaller. A box that began somewhere else: it
+    /// comes over quickly. Short: the first click may come a quarter of a second after this, and then nothing of ours changes any more.
+    private func set(out m: CGPoint) {
+        waits = false; let flying = way % 2 == 1, from = flying ? pointer.presentation()?.position : out || Self.calm ? nil : nest().map(spot), big = flying ? pointer.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat : nil
+        quiet { if flying { way += 1; pointer.removeAllAnimations() }; pointer.position = spot(m); pointer.isHidden = false }; if let from { fly(from: from, to: spot(m), big ?? Sign.big / Sign.small, 1, 0.16) }; out = true; CATransaction.flush()
     }
     private func back(_ p: CGPoint) {
         guard lent else { return }; rest(); let f = panel.frame, q = NSScreen.screens.contains { $0.frame.contains(p) } ? p : CGPoint(x: max(f.minX, min(f.maxX - 1, p.x)), y: max(f.minY + 1, min(f.maxY, p.y)))
@@ -78,7 +88,7 @@ final class Marks: NSObject {
     }
     func moved(_ e: NSEvent) {
         guard let box = Source.box(e) else { return }
-        if box { if !lent, uptime() - handed > 0.3 { lend(home) }; return }  // the hand only brushed against the mouse, the box goes on
+        if box { if !lent, uptime() - handed > 0.3 { lend(home) }; waits = false; return }  // the hand only brushed against the mouse, the box goes on
         handed = uptime(); if !lent { home = NSEvent.mouseLocation } else if NSEvent.pressedMouseButtons == 0 { home = CGPoint(x: home.x + e.deltaX, y: home.y - e.deltaY); back(home) }
     }
     /// What is added to the place it has: it may be moved on meanwhile.
@@ -106,7 +116,12 @@ final class Marks: NSObject {
     }
     private func rest() { timer?.invalidate(); timer = nil; if #available(macOS 14.0, *) { (link as? CADisplayLink)?.invalidate() }; link = nil }
     private func spot(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - panel.frame.minX, y: panel.frame.maxY - p.y) }
-    @objc private func tick() { let m = NSEvent.mouseLocation; if m == last || !lent { return }; last = m; seat = m; quiet { pointer.position = spot(m); pointer.isHidden = false }; out = true }
+    private func near(_ a: CGPoint, _ b: CGPoint, _ r: Double) -> Bool { hypot(a.x - b.x, a.y - b.y) < r }
+    @objc private func tick() {
+        let m = NSEvent.mouseLocation; if m == last || !lent { return }
+        if waits { if since == nil { since = uptime() }; if let l = lies, !near(m, l, 40), uptime() - since! < 0.1 { return } }  // perhaps it was the person's hand: then `moved` hears of it in a moment, and nothing of ours goes there
+        last = m; seat = m; if waits || !out || way % 2 == 1 { set(out: m) } else { quiet { pointer.position = spot(m) } }
+    }
 
     // ---- circles, arrows, words ----
     /// Just drawn: nobody has had the time to look.

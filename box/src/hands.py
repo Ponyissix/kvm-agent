@@ -27,9 +27,10 @@ class Hands:
 
     # ---- mouse ----
     area = (0, 0, W, H)  # where the computer's screen lies in the picture
+    last = None  # the place in the last report. Not always pos: that is where the next move begins, and a piece of work begins at the sign (steps.py, do)
 
     def _at(self, x, y, wheel=0, pan=0):
-        x0, y0, w, h = self.area; ax, ay = (max(0, min(32767, int((v + 0.5) * 32768 / n))) for v, n in ((x - x0, w), (y - y0, h))); self._out(self.ms, (self.held, ax & 255, ax >> 8, ay & 255, ay >> 8, wheel & 255, pan & 255))
+        self.last = x, y; x0, y0, w, h = self.area; ax, ay = (max(0, min(32767, int((v + 0.5) * 32768 / n))) for v, n in ((x - x0, w), (y - y0, h))); self._out(self.ms, (self.held, ax & 255, ax >> 8, ay & 255, ay >> 8, wheel & 255, pan & 255))
 
     def move(self, x, y, base=0.06, per=0.06):
         (x0, y0), d = self.pos, math.dist(self.pos, (x, y)); dur = base + per * math.log2(1 + d / 20) if d > 1 else 0; bend = random.uniform(-0.06, 0.06) * d; t0 = time.monotonic()
@@ -99,5 +100,5 @@ class Hands:
     def rest(self):
         self.held = 0
         for fd, r in ((self.kb, bytes(8)), (self.ms, None)):
-            try: os.write(fd, r) if r else self._at(*self.pos)
+            try: os.write(fd, r) if r else self.last and self._at(*self.last)  # the same place as last time: the computer lets go of the button and leaves the mouse where the person has it
             except (OSError, Unplugged): pass
