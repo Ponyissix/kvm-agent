@@ -24,6 +24,9 @@ click 样子和位置 | see　 没有名字的东西（图标、图片、菜单�
 fill 输入框名 = 文字　　 点输入框，打字，核对
 paste 文字　　　　　　　 在光标处打字
 key cmd+a　　　　　　　　按键；key down | 3 按三次
+长按、按住键　　　　　　 在 click、at、drag、key、down、up、left、right 后面加：
+　　　　　　　　　　　　 | hold 2（也可写 | 长按 2）按住 2 秒再松开，不写秒数是 1 秒，最多 10 秒。click 图标 | hold 2 长按；key space | hold 3 按住空格 3 秒（电脑会自己连按）；drag 100 200 500 200 | hold 1 先按住 1 秒再拖
+　　　　　　　　　　　　 | hold ctrl（cmd、shift、alt，或 cmd+shift）这一步从头到尾按着这些键。click 文件名 | hold cmd 多选；drag 100 200 500 200 | hold alt；up 960 540 | hold ctrl | 3 按住 ctrl 把滚轮往上转 3 格（多半是放大，往下多半是缩小），结果里写着画面变没变
 wait 名字 / gone 名字　　等它出现 / 等它消失，最多 15 秒。wait 时画面 5 秒一点没动就不再等；知道要等得久（对方回复、导出）就写上秒数：wait 名字 | 30
 find 名字　　　　　　　　滚到它
 down 1050 400　　　　　　鼠标放到这里，滚轮往下滚一屏；up、left、right 一样。也能写名字：down 全部评论。几栏的页面各滚各的，要滚哪一栏就写哪一栏里的位置。不写位置：接着滚刚才 at 或 down 指过的地方，没指过就滚窗口中间
@@ -34,7 +37,7 @@ chat 小明 微信号 = 你好　 微信发给个人：按微信号找人，核�
 chat 群:项目群 = 你好　　 微信发到群：按群名找，群名要一字不差
 　　　　　　　　　　　　 要带文件就在后面写 | file /完整路径/视频.mp4，文件先发、文字后发；只发文件就不写 =
 os mac　　　　　　　　　 告诉盒子这台电脑的系统（mac、windows、linux），只有它问的时候才要
-选项写在后面，用 " | " 隔开：2 或 last（同名的第几个）、near 300,400、button 或 link 等种类、double、right、ocr（只靠识字找）、see（看图找）、20（最多等几秒，大于 6 的数）、ok（见 approved）。
+选项写在后面，用 " | " 隔开：2 或 last（同名的第几个）、near 300,400、button 或 link 等种类、double、right、hold 2（长按几秒）、hold ctrl（按住哪些键）、ocr（只靠识字找）、see（看图找）、20（最多等几秒，大于 6 的数）、ok（见 approved）。
 名字照屏幕上的写，先用 look 看。"""
 PICTURE = {"type": "boolean", "default": False, "description": "要不要连截图一起返回。文字和位置够用时不要，省时间"}
 TOOLS = [{"name": "look", "description": "看最前面的窗口：返回里面的按钮、输入框和字，写成 名字@x,y。不动鼠标。", "inputSchema": {"type": "object", "properties": {"picture": PICTURE}}},

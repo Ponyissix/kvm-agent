@@ -1,8 +1,9 @@
 """A list of steps goes in, the box's mouse and keyboard do them in one go, the text on the screen comes back. No model in here that thinks.
 Places come from the text on the picture; when the little program runs on the computer (helper), also from the names of its controls."""
-import base64, functools, io, json, os, re, threading, time
+import base64, contextlib, functools, io, json, os, re, threading, time
 from eye import ALL, H, W, NoPicture
 from form_fields import PRIVATE as HIDE, blocked, shown
+from hands import MOD
 HERE = os.path.dirname(os.path.abspath(__file__)); CONF = os.path.join(HERE, "conf.json")
 ACTS = {"button", "link", "checkbox", "combobox", "menubutton", "menuitem", "option", "radiobutton", "slider", "switch", "tab", "textfield", "treeitem", "cell", "incrementor", "listitem", "dockitem"}
 RISKY = "发送|發送|傳送|传送|送出|send|删除|刪除|delete|付款|支付|付费|付費|pay|购买|購買|buy|购物车|購物車|領券|领券|下单|下單|提交|submit|发布|發布|發佈|发表|發表|publish|post|转账|轉帳|轉賬|清空|抹掉|erase|格式化|登出|退出登录|退出登錄"
@@ -70,6 +71,22 @@ def writes(t):
     return bool(m and not OTHERS.search(t) and not BESIDE.search(t) and BEHIND.fullmatch(t[m.end():].strip()) and (TALK.search(t[:m.end()]) or re.fullmatch("[空白色文字的那这這个個条條片块塊长長大一当當前 ]*", t[:m.start()])))
 
 
+LONG = re.compile(r"(?:hold|long ?press|long|长按|長按|按住)\s*(\d+(?:\.\d+)?)?\s*(?:s|sec|秒|秒钟|秒鐘)?", re.I)  # a long press, so many seconds (1 when not said)
+SIGNS = {"⌘": "cmd", "⌃": "ctrl", "⇧": "shift", "⌥": "alt", "opt": "alt", "ctl": "ctrl"}
+WAYS = {"down": "下", "up": "上", "left": "左", "right": "右"}
+
+
+def held(p):
+    """「hold ctrl」「按住 cmd+shift」「ctrl」: modifier keys held down for the whole step, written as hands.key reads them. None: these are other words."""
+    w = re.sub(r"^(?:hold|with|按住|按着|按著)\s*", "", p.strip().lower()); k = [SIGNS.get(x.strip(), x.strip()) for x in w.split("+")]
+    return "+".join(k) if w and all(x in MOD for x in k) else None
+
+
+def kept(o):
+    """What the result says about a press that was held."""
+    m, h = o.get("mods"), o.get("hold"); return f"（{'按住 ' + m if m else ''}{'，' if m and h else ''}{f'长按 {h:g} 秒' if h else ''}）" if m or h else ""
+
+
 cleaned = lambda t: [l.strip() for l in t.splitlines() if l.strip() and not l.strip().startswith("#")]
 needs_yes = lambda l: "ok" in [p.strip() for p in l.split(" | ")[1:]]
 
@@ -116,10 +133,17 @@ class Steps:
 
     def front(self): return (self.helper.now() or {}).get("front")
 
+    def holding(self, o):
+        """The modifier keys of `| hold ctrl`, held down around what the mouse does."""
+        return self.hands.holding(o["mods"]) if o.get("mods") else contextlib.nullcontext()
+
+    def stopped(self):
+        """The person said stop. While a key is held down the computer repeats it, and to guard() that looks like somebody typing: then only this counts."""
+        if self.helper.halt > self.t0: raise Halt
+
     def guard(self):
         """Stops when a person took over. Without the helper the box cannot know."""
-        if self.helper.halt > self.t0: raise Halt
-        n = self.helper.now()
+        self.stopped(); n = self.helper.now()
         if n and n["input"] > self.hands.mine + 0.4 and n["input"] > self.began: raise InUse
 
     def hush(self):
@@ -633,13 +657,36 @@ class Steps:
             stood += 1; self.guard(); time.sleep(0.5 if stood < 2 else 0)  # an old conversation loads more when its top is reached
         self.spot, self.proven = (x, y, self.front()), True; return {**r, "end": stood > 1, "quick": True}
 
+    def turn(self, way, at, keys, n):
+        """The wheel with keys held down: ctrl or cmd and the wheel make most programs bigger or smaller, shift turns it sideways. How far the page went is not
+        measured, it may not roll at all: only whether the picture changed. One notch at a time, a quarter of a second apart, so that the computer does not speed
+        up: five notches do five times what one does. The way is the one in which the same notches without the keys roll the page."""
+        self.ready(); self.arrived(); self.walk = None; self.pressed_at = time.monotonic(); self.look(); box = x0, y0, x1, y1 = self.window(); s = self.spot; n = max(1, min(20, n))
+        if not at: at = s[:2] if s and s[2] == self.front() and x0 <= s[0] < x1 and y0 <= s[1] < y1 else ((x0 + x1) // 2, (y0 + y1) // 2)
+        x, y = at; side, sign = way in ("left", "right"), 1 if way in ("down", "right") else -1; natural = self.mac and self.helper.hello.get("natural", True)
+        if not (x0 <= x < x1 and y0 <= y < y1): box = ALL
+        self.hands.move(x, y); self.settle(0.15, 0.6); a = self.look(); time.sleep(0.3); b = self.look(); dead = {c for c in CELLS if a.diff(b, c) > 0.0006}; self.start()  # a cursor that blinks, a video: what changes by itself does not count
+        with self.hands.holding(keys):
+            for _ in range(n): self.guard(); self.hands.wheel(sign * (1 if natural != side else -1) * self.flip[side], side)
+        self.clicked = True; self.settle(0.25, 2); d = self.changed(b, self.look(), box, dead); self.spot, self.proven = (x, y, self.front()), False
+        return f"按住 {keys} 在 {x},{y} 往{WAYS[way]}转了 {n} 格滚轮，" + ("画面变了" if d > 0.003 * (box[2] - box[0]) * (box[3] - box[1]) else "画面有一点变化，看一下是不是要的" if d > 60 else "画面没看出变化（这里可能不认这个组合，或者已经到头）")
+
+    def changed(self, a, b, box, dead=()):
+        """How many dots of the box are different, the cells where something changes by itself left out. A page that only writes a word or two counts as well:
+        on a real test page one line of small text was all that changed, and a share of the whole window said 没变 (2026-12-21)."""
+        n = 0
+        for c in CELLS:
+            k = max(c[0], box[0]), max(c[1], box[1]), min(c[2], box[2]), min(c[3], box[3])
+            if c not in dead and k[0] < k[2] and k[1] < k[3]: n += a.diff(b, k, 25, step=1) * (k[2] - k[0]) * (k[3] - k[1])
+        return n
+
     # ---- doing ----
     def button(self, p, o, what=None, row=None):
         """what: its name, when a second click does no harm. Some windows take the first one only to wake up, some buttons are drawn before they work.
         row: the picture on which it was found and what lies around it there. In WeChat's list every message pushes the chats down by one; between looking and pressing lie 0.2 s, and then it would be somebody else's."""
-        if len(p) > 4 and "desk" in p[4] and not o.get("right") and not o.get("double"):  # nothing but a thin line shows that one can write now, and often it was there before
+        if len(p) > 4 and "desk" in p[4] and not any(o.get(k) for k in ("right", "double", "hold", "mods")):  # nothing but a thin line shows that one can write now, and often it was there before
             self.ready(); self.arrived(); self.walk = None; self.touched = ""; self.pressed_at = time.monotonic(); self.hands.move(p[0], p[1]); time.sleep(0.03); self.hands.click(); self.clicked = True; time.sleep(0.1); self.follow(); self.spot = None; return ""
-        self.ready(); known = "" if o.get("right") or o.get("double") else what or o.get("called") or ""; act = self.act(known, len(p) == 4) if known and self.atlas else ""
+        self.ready(); known = "" if any(o.get(k) for k in ("right", "double", "hold", "mods")) else what or o.get("called") or ""; act = self.act(known, len(p) == 4) if known and self.atlas else ""  # held, it leads somewhere else than a click
         self.set_out(act, known); self.touched = known
         a = self.look(); place = self.window(); time.sleep(0.02); b = self.look(); own = next((c for c in CELLS if c[0] <= p[0] < c[2] and p[1] < c[3]), None)
         dead = {c for c in CELLS if a.diff(b, c) > 0.0006 or any(c[0] < q[2] and q[0] < c[2] and c[1] < q[3] and q[1] < c[3] for w in self.over for q in self.covers(w))}
@@ -648,9 +695,11 @@ class Steps:
         for turn in range(2):
             before = self.look()
             if row and not turn and row[0].diff(before, row[1], 16, but=(p[0] - 38, p[1] - 28, p[0] + 48, p[1] + 48), step=1) > 0.04: raise Moved()
-            self.start(); self.hands.click(None, None, "right" if o.get("right") else "left", 2 if o.get("double") else 1); self.clicked = True
+            self.start()
+            with self.holding(o): self.hands.click(None, None, "right" if o.get("right") else "left", 2 if o.get("double") else 1, o.get("hold", 0), self.guard)
+            self.clicked = True
             seen = len(p) == 4  # found on the picture (sight): whether it goes on and off with each click, nobody knows; that it was the right place is known
-            more = not (turn or seen or what is None or any(o.get(k) for k in ("ok", "right", "double")) or danger(what) or re.search(ONCE, what, re.I) or len(p) > 4 and p[4]["role"] in ("checkbox", "switch"))
+            more = not (turn or seen or what is None or any(o.get(k) for k in ("ok", "right", "double", "hold", "mods")) or danger(what) or re.search(ONCE, what, re.I) or len(p) > 4 and p[4]["role"] in ("checkbox", "switch"))
             if own in dead or self.stirred(before, 1.4 if more else 1, dead): r = "（第一下没反应，又点了一下）" if turn else ""; break  # in the middle of a video nobody can tell
             r = "（点了两下，画面都没变）" if turn else "（点了一下，画面没看出变化，没有再点）" if seen else "（点了，画面没变）"
             if not more: break
@@ -658,15 +707,15 @@ class Steps:
             if self.stirred(before, 0.12, dead): r = ""; break  # it was only slow: the second one would go to what has just come
         if self.recalled and len(p) == 4 and r: self.icons.forget(*self.recalled)  # nothing came of it: next time the model looks again
         self.recalled = None; self.recollect(a, place)
-        self.follow(); self.spot = None; return r  # what we rolled before may be gone now
+        self.follow(); self.spot = None; return r + kept(o)  # what we rolled before may be gone now
 
     def start(self):
         self.pressed_at = time.monotonic()
         if self.walk: self.walk.t = self.pressed_at
 
-    def press(self, combo):
+    def press(self, combo, hold=0):
         self.assure(); self.ready(); c = combo.strip().lower()
-        self.set_out("key " + c, c if "+" in c or c in ("esc", "enter", "return") else ""); self.start(); self.hands.key(combo, self.mac)
+        self.set_out("key " + c, c if ("+" in c or c in ("esc", "enter", "return")) and not hold else ""); self.start(); self.hands.key(combo, self.mac, hold, self.stopped) if hold else self.hands.key(combo, self.mac)
 
     def typing(self, text, own=False):
         """With the keyboard alone. A Chinese input method would swallow letters and turn signs into others: see whether one is on, then go over to English
@@ -884,7 +933,13 @@ class Steps:
             elif verb in ROLL and TOEND.fullmatch(p): o["end"] = True
             elif verb in ROLL and re.fullmatch(r"\d+(\.\d+)?", p): o["far"] = min(30, float(p)); o["end"] = float(p) > 30  # nobody counts sixty screens: the very top or bottom is meant
             elif re.fullmatch(r"\d+(\.\d+)?", p): x = float(p); o["n" if verb in ("wait", "gone", "key") or x > 6 or x % 1 else "which"] = x if x % 1 else int(x)  # "2.0" is the second one; there is no one and a half, that is seconds
+            elif m := LONG.fullmatch(p): o["hold"] = min(10.0, max(0.3, float(m[1] or 1)))
+            elif k := held(p): o["mods"] = "+".join(filter(None, (o.get("mods"), k)))
             else: raise Wrong(f"看不懂「{p}」")
+        if (o.get("hold") or o.get("mods")) and verb not in ("click", "at", "drag", "key", *ROLL): raise Wrong(f"「{verb}」不能按住。长按和按住键只用在 click、at、drag、key 和 down、up、left、right 上")
+        if o.get("hold") and verb in ROLL: raise Wrong(f"滚轮没有长按。要按住键再滚，写 {verb} 960 540 | hold ctrl")
+        if verb == "key" and o.get("mods"): rest = f"{o.pop('mods')}+{rest}"  # key a | hold cmd is cmd+a
+        if verb == "key" and o.get("hold") and re.search(r"enter|return", rest, re.I): raise Wrong("回车不长按：按住会一直重复，可能发出去好几次。要按几下就写 key enter | 3")
         head, eq, text = rest.partition(" = ") if verb == "fill" else (rest, "", ""); q = LISTED.fullmatch(head) if verb in ("click", "fill", "wait", "find") else None
         if q:  # copied from our own list, place and all: the one that stands there is meant
             name, place = re.sub("（有内容）$", "", q[1]), (int(q[2]), int(q[3])); rest = name + eq + text; o.pop("see", None)  # where it is we know
@@ -960,7 +1015,12 @@ class Steps:
                 try: return f"{x},{y}{via()}" + self.button(p, o, rest, None if k == 3 or self.E or not 100 <= x - self.window()[0] <= 320 or (self.front() or "").lower() not in WECHAT else (self.pic, (x - 110, y - 18, x + 150, y + 24)))
                 except Moved: pass
         if verb == "at": self.assure(); r = self.button((x, y), {**o, "called": n if len(n) <= 24 else ""}); self.spot, self.proven = (x, y, self.front()), False; return r
-        if verb == "drag": v = list(map(int, re.findall(r"\d+", rest))); self.ready(); self.hands.move(*v[:2]); self.hands.drag(*v[2:4]); self.clicked = True; return ""
+        if verb == "drag":
+            v = list(map(int, re.findall(r"\d+", rest)))
+            if len(v) != 4: raise Wrong("写成 drag 100 200 500 200：从哪里拖到哪里")
+            self.ready(); self.hands.move(*v[:2])
+            with self.holding(o): self.hands.drag(*v[2:4], o["hold"], self.guard) if o.get("hold") else self.hands.drag(*v[2:4])
+            self.clicked = True; return kept(o)
         if verb == "fill":
             place, _, text = rest.partition(" = "); p = self.free(self.pick(place, o, quick=True, way=bool(SEARCH.search(place)))); desk = p[4].get("desk") if len(p) > 4 else None
             if desk and (h := desk.holds()): raise Wrong(f"输入框里已经有「{h[:40]}」，没有动。要接在它后面写，就写 click 输入框，再写 paste 文字；不知道是谁留下的，先问负责人")
@@ -968,8 +1028,8 @@ class Steps:
         if verb == "paste": self.put_in(rest); return self.stands(rest)
         if verb == "key" and self.quits and (f := self.front()) and re.fullmatch(r"(cmd|command)\+q", rest, re.I): self.ready(); return self.quit(f)  # some want the keys held down, or pressed twice, and nothing would say that it is still open
         if verb == "key":
-            for _ in range(int(o.get("n", 1))): self.press(rest); time.sleep(0.08)
-            self.clicked = True; time.sleep(0.1); return ""
+            for _ in range(int(o.get("n", 1))): self.press(rest, o.get("hold", 0)); time.sleep(0.08)
+            self.clicked = True; time.sleep(0.1); return kept(o)
         if verb == "wait": self.pick(rest, {"which": 1, **o}, 15, calm=5); return ""
         if verb == "gone":
             t = time.monotonic()
@@ -982,7 +1042,10 @@ class Steps:
         if verb in ROLL:
             at = o.get("near"); v = re.fullmatch(r"(\d+)[ ,，]+(\d+)", rest)
             if v: at = int(v[1]), int(v[2])
-            elif rest: at = self.pick(rest, {"which": 1, **o})[:2]
+            elif rest: at = self.pick(rest, {"which": 1, **{k: v for k, v in o.items() if k != "mods"}})[:2]
+            if o.get("mods"):
+                if o.get("px") or o.get("end"): raise Wrong(f"按住键滚的时候只写转几格，比如 {verb} 960 540 | hold ctrl | 3")
+                return self.turn(verb, at, o["mods"], int(o.get("far", 1)))
             was = self.proven; r = self.rush(verb, at) if o.get("end") and not o.get("px") else self.roll(verb, at, o.get("far", 1), o.get("px"))
             if not r: return f"没动：{at[0]},{at[1]} 这里到头了，或者不能滚" if at else "到头了" if was and self.proven else f"没动：窗口中间和两边都滚不动。写上要滚的那一块里的位置，比如 {verb} 1050 400"
             if r.get("quick"): return f"在 {r['at'][0]},{r['at'][1]} " + ("一直滚到头了" if r["end"] else "连着滚了 20 秒，还没到头")

@@ -129,7 +129,7 @@ Your agent then has three tools:
 |---|---|
 | `task` | Takes a whole job, does it, returns the result and a screenshot. While you are using the computer, it goes on the list. `title` names the job, shown at the top of the screen while it runs |
 | `look` | Looks at the screen: the buttons, fields and text in the front window, with a screenshot if wanted |
-| `do` | Every step under your agent's control: a series of clicks, keys, scrolling and pasting in one call. `about` says what it is for, shown at the top of the screen |
+| `do` | Every step under your agent's control: a series of clicks, long presses, keys, scrolling and pasting in one call, also with Ctrl, ⌘ and the like held down while it clicks, drags or scrolls. `about` says what it is for, shown at the top of the screen |
 
 Claude Code and Codex have done real work with it so far. The rest follows the MCP standard; both ways were tried with a client it did not know, which got the three tools listed.
 
