@@ -16,9 +16,9 @@ func short(_ msgs: [J], after old: String) -> String {
     }
     for m in msgs {
         let c = m["content"] as? [J] ?? [], user = m["role"] as? String == "user"; let words = c.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.filter { t in !remarks.contains { t.hasPrefix($0) } }
-        if user { if !words.isEmpty, !c.contains(where: { $0["type"] as? String == "tool_result" }), !told.isEmpty { close() }; said += words; continue }  // new words after an answer: the next thing
-        if !words.isEmpty { told = words.joined(separator: "\n") }
-        for u in c where u["type"] as? String == "tool_use" { let s = Brain.lines((u["input"] as? J)?["steps"]); if !s.isEmpty { done += s.components(separatedBy: "\n").filter { !$0.isEmpty } }; told = "" }
+        if user { if !words.isEmpty, !c.contains(where: { $0["type"] as? String == "tool_result" }), !told.isEmpty { close() }; said += words.map(hideCode); continue }  // new words after an answer: the next thing
+        if !words.isEmpty { told = hideCode(words.joined(separator: "\n")) }
+        for u in c where u["type"] as? String == "tool_use" { let s = shownSteps(Brain.lines((u["input"] as? J)?["steps"])); if !s.isEmpty { done += s.components(separatedBy: "\n").filter { !$0.isEmpty } }; told = "" }
     }
     close(); while all.count > 1, all.map(\.count).reduce(0, +) > 4000 { all.removeFirst() }; return all.joined(separator: "\n\n")
 }

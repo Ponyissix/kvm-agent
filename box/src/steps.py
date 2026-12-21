@@ -2,6 +2,7 @@
 Places come from the text on the picture; when the little program runs on the computer (helper), also from the names of its controls."""
 import base64, functools, io, json, os, re, threading, time
 from eye import ALL, H, W, NoPicture
+from form_fields import PRIVATE as HIDE, blocked, shown
 HERE = os.path.dirname(os.path.abspath(__file__)); CONF = os.path.join(HERE, "conf.json")
 ACTS = {"button", "link", "checkbox", "combobox", "menubutton", "menuitem", "option", "radiobutton", "slider", "switch", "tab", "textfield", "treeitem", "cell", "incrementor", "listitem", "dockitem"}
 RISKY = "发送|發送|傳送|传送|送出|send|删除|刪除|delete|付款|支付|付费|付費|pay|购买|購買|buy|购物车|購物車|領券|领券|下单|下單|提交|submit|发布|發布|發佈|发表|發表|publish|post|转账|轉帳|轉賬|清空|抹掉|erase|格式化|登出|退出登录|退出登錄"
@@ -20,7 +21,6 @@ CELLS = [(x, max(28, y), x + 120, y + 120) for y in range(0, H, 120) for x in ra
 danger = lambda t: re.fullmatch(f"(立即|确认|確認|一键)?({RISKY})(笔记|消息|訊息)?", t.strip(), re.I)
 
 
-HIDE = re.compile("密码|密碼|验证码|驗證碼|口令|password|passcode", re.I)  # no word of it goes on the map
 LEAVES = "关闭|關閉|close|退出|結束|结束|quit|exit|离开|離開|取消|cancel|确定|確定|确认|確認|\\bok\\b|完成|done|保存|存储|儲存|save|移除|remove|重置|reset|替换|取代|replace|安装|安裝|install|更新|update|重启|重新啟動|restart"  # nobody is led through these: they end something or change it
 EDITS = "编辑|編輯|edit|修改|更改|改名|重命名|rename|备注|備註|设为|設為|set as|置顶|置頂|pin|移动|移動|move|转发|轉發|forward|分享|share|回复|回覆|reply|评论|評論|comment|接受|accept|拒绝|拒絕|decline|reject|屏蔽|拉黑|block|举报|舉報|report|静音|靜音|mute|归档|歸檔|archive|粘贴|貼上|paste|剪切|剪下|撤销|撤銷|undo|还原|還原|恢复|恢復|restore|开始|開始|start|停止|stop|运行|執行|run|通话|通話|写信|寫信|compose|上传|上傳|upload|导出|匯出|export|导入|匯入|import"
 SEARCH = re.compile("搜|查找|尋找|search|find", re.I)
@@ -951,7 +951,7 @@ class Steps:
             if verb == "key" and re.fullmatch(r"(cmd|command)\+q|alt\+f4", rest, re.I): raise Wrong(f"没有按：{rest} 关掉的是 {self.there} 自己，不是那边的程序。要关那边的，点它窗口上的关闭按钮")
             if verb == "key" and re.search(r"enter|return|delete|\bdel\b|(cmd|command|ctrl|control)\+.*backspace", rest, re.I): risky = True
             if verb == "at" and not risky and not o.get("ok") and not n: raise Wrong("那里认不出字，不知道按下去会怎样。写 click 它的样子和在哪一块 | see")
-        if verb == "fill" and re.search("密码|密碼|验证码|驗證碼|password|passcode", rest.split(" = ")[0], re.I): raise Wrong("不输入密码和验证码，让负责人自己来")
+        if verb == "fill" and blocked(rest.partition(" = ")[0]): raise Wrong("不输入密码或支付验证码，请用户自己来")
         if risky and not o.get("ok"): raise Wrong(f"「{rest}」会发出去、删掉或花钱：先问负责人，再加 | ok")
         via = lambda: f"（先按了{''.join(f'「{d}」' for d in self.detour)}才看到它）" if self.detour else ""
         if verb == "click":
@@ -999,6 +999,7 @@ class Steps:
             t = (e["name"] or e["value"])[:60]; cx, cy = round(e["x"] + e["w"] / 2), round(e["y"] + e["h"] / 2); key = (norm(t), cx // 12, cy // 12)
             if key in seen: continue
             seen.add(key); v = f"={e['value'][:40]}" if e["value"] and e["value"] != e["name"] and e["role"] != "statictext" else ""; st = "".join(f" {s}" for s in e["states"])
+            if e["role"] == "textfield" and HIDE.search(t): v = ""
             if e["off"] or not (x0 <= cx < x1 and y0 <= cy < y1): off.append(t)
             else: on.append(f"{'' if e['role'] in ('statictext', 'group', 'heading') else '[' + e['role'] + '] '}{t}{v}{st}@{cx},{cy}")
         self.floats()
@@ -1098,7 +1099,7 @@ class Steps:
         try: r = self.step(l); fine = True; return r
         finally:
             chat = l.startswith("chat ")
-            if self.helper.here and (fine or self.sent): self.helper.send({"went": l, "sure": fine, "front": f}); self.pressed |= not chat
+            if self.helper.here and (fine or self.sent): self.helper.send({"went": shown(l), "sure": fine, "front": f}); self.pressed |= not chat
             self.sent |= was
 
     def do(self, text, feed=None):
@@ -1127,12 +1128,12 @@ class Steps:
                 except InUse: S, why = [], "没有动：" + HAND; self.reached = None
                 if why: out.append(why)
                 while S:
-                    l = ""
+                    label = ""
                     try:
                         if not self.next(S, self.done, feed): break
-                        k = self.done; l, many = self.ahead(S, k, feed); self.hush(); t = time.monotonic()
-                        if self.helper.here: self.helper.send({"doing": l})
-                        if self.asked(l): out.append(f"{k + 1}. {l}：不用点，{self.shut} 已经关了"); self.done += 1; continue
+                        k = self.done; l, many = self.ahead(S, k, feed); label = shown(l); self.hush(); t = time.monotonic()
+                        if self.helper.here: self.helper.send({"doing": label})
+                        if self.asked(l): out.append(f"{k + 1}. {label}：不用点，{self.shut} 已经关了"); self.done += 1; continue
                         if not re.match("sleep|quit", l): self.shut = None
                         then = S[k + many] if len(S) > k + many else "sleep" if feed and not feed.over else ""  # not written yet: it may be one
                         if not l.startswith("sleep"): self.old = self.look() if then.startswith("sleep") else None
@@ -1142,10 +1143,10 @@ class Steps:
                             if seeing: self.launch(self.reached)  # a slow one may have come by now
                             if seeing and self.bare: raise Wrong("刚打开的程序在最前面，但没看到它的窗口，屏幕上的是别的程序，所以没有动。看一下屏幕；要新开窗口多半是 key cmd+n")
                             if not l.startswith(("sleep", "look")): self.bare = False
-                        r = self.sends(l) if needs_yes(l) else self.step(l); self.done += many; out.append(f"{k + 1}. {l} ✓ {time.monotonic() - t:.1f}s {r or ''}".rstrip())
-                    except Halt: self.walk = None; out.append((f"停在「{l}」：" if l else "后面的没做：") + "被叫停" + ("。已经按过发送，先看聊天再说" if self.sent else "")); break
-                    except InUse: self.walk = None; out.append((f"停在「{l}」：" if l else "后面的没做：") + HAND + ("。已经按过发送，先看聊天再说" if self.sent else "")); self.reached = None; break
-                    except (Wrong, RuntimeError, ValueError) as x: out.append(f"停在「{l}」：{x}" + ("。已经按过发送，先看聊天再说" if self.sent else "")); break
+                        r = self.sends(l) if needs_yes(l) else self.step(l); self.done += many; out.append(f"{k + 1}. {label} ✓ {time.monotonic() - t:.1f}s {r or ''}".rstrip())
+                    except Halt: self.walk = None; out.append((f"停在「{label}」：" if label else "后面的没做：") + "被叫停" + ("。已经按过发送，先看聊天再说" if self.sent else "")); break
+                    except InUse: self.walk = None; out.append((f"停在「{label}」：" if label else "后面的没做：") + HAND + ("。已经按过发送，先看聊天再说" if self.sent else "")); self.reached = None; break
+                    except (Wrong, RuntimeError, ValueError) as x: out.append(f"停在「{label}」：{x}" + ("。已经按过发送，先看聊天再说" if self.sent else "")); break
             finally:
                 self.helper.watch(False)
                 if self.back: self.switch(self.back); self.back = None

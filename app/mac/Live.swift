@@ -36,10 +36,10 @@ extension Brain {
     }
     /// Nothing more comes: the box finishes what it has.
     func close(_ v: Live, picture: Bool = false) { v.shut = true; v.picture = v.picture || picture; if v.call > 0 { line.send(["more": v.call, "end": 1, "picture": v.picture] as J) } }
-    private func note(_ v: Live, _ l: String) { if let i = items.lastIndex(where: { $0.id == v.shown }) { items[i].text += "\n" + l } }
+    private func note(_ v: Live, _ l: String) { if let i = items.lastIndex(where: { $0.id == v.shown }) { items[i].text += "\n" + shownSteps(l) } }
     private func begin(_ v: Live) async -> (content: [J], done: Int)? {
         await clear(); if stopped || !pending.isEmpty { v.shut = true; return nil }
-        let l = v.lines[..<v.next].joined(separator: "\n"); phase = .acting; doing = ""; did = true; show(.step, l); v.shown = items.last?.id
+        let l = v.lines[..<v.next].joined(separator: "\n"); phase = .acting; doing = ""; did = true; show(.step, shownSteps(l)); v.shown = items.last?.id
         let d: Data = await withCheckedContinuation { c in v.call = line.mcp(["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": "do", "arguments": ["steps": l]] as J], more: true, there: there) { c.resume(returning: $0) }; if v.shut { close(v) } }
         v.call = 0; v.shut = true; let r = object(d); return (await took(r, true, v.picture), ((r?["result"] as? J)?["_meta"] as? J)?["done"] as? Int ?? 0)
     }

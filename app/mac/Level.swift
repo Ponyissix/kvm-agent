@@ -1,6 +1,6 @@
 // How much may be done without asking. `ask`: what sends, publishes, deletes, hands in or pays waits until the person has clicked yes in the window. `free`: that is pressed at once as well.
 // It counts for everything that comes through this program: the assistant, a job handed over (task), and an agent that uses the keyboard and the mouse itself (do). Only the person can
-// change it, in the settings: the box's mouse goes through our own windows. In both, passwords and codes are never typed, and a hand on the mouse or Esc twice stops it.
+// change it, in the settings: the box's mouse goes through our own windows. Verification follows the same rules at either level. Moving the mouse or pressing Esc twice stops it.
 import AppKit
 
 enum Level: String, CaseIterable {
@@ -35,7 +35,7 @@ extension Brain {
     func allow(_ steps: String, _ who: String) async -> String? {
         if busy { return "没有动：我正在替用户做别的事，等一会儿再来" }; if yesno != nil { return "没有动：屏幕上还有一个确认框等用户点，等一会儿再来" }
         var late = false; let w = Task { try await Task.sleep(nanoseconds: UInt64((Double(env["KVM_WAIT"] ?? "") ?? 45) * 1e9)); if self.yesno != nil { late = true; self.answer(false) } }
-        asker = who; let yes = await withCheckedContinuation { c in yesno = c; question = steps.replacingOccurrences(of: " | ok", with: "") }; w.cancel(); asker = ""
+        asker = who; let yes = await withCheckedContinuation { c in yesno = c; question = shownSteps(steps.replacingOccurrences(of: " | ok", with: "")) }; w.cancel(); asker = ""
         return yes ? nil : late ? "确认框没人点，什么都没按。用户可能不在电脑前，先跟他说一声，不要接着试" : "用户没有同意，什么都没按。先问他想怎么改"
     }
 }
