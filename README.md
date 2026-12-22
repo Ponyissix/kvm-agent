@@ -16,7 +16,7 @@ Say what you want, or let your agent hand it over; the box does it and gives the
 
 **It has an open MCP interface, so any agent can use it**: Claude Code, Codex, Cursor, Gemini CLI, or one you wrote yourself. It does the thinking, the box does the work. [How to connect](#connect-your-agent)
 
-**It is an open-source hardware design.** A small Linux board joins the computer with one full-featured USB-C cable: the picture comes in over it, and the keys and the mouse go out over it. The computer gets a small app, KVMBox, which the board brings along. Choose the board and the parts yourself: [the idea and what it takes](#the-hardware).
+**It is an open-source hardware design.** A small Linux board joins the computer with one full-featured USB-C cable: the picture comes in over it, and the keys and the mouse go out over it. The computer gets a small app, KVMBox, which the board brings along. You can build the board yourself, no finished device needed: [parts and how](#build-the-board-yourself).
 
 ## Software, at the physical level
 
@@ -143,7 +143,38 @@ The idea is to keep the agent's eyes and hands outside the computer:
 4. **Act.** The box presses keys and moves the mouse over the same cable. The computer sees an ordinary USB keyboard and mouse.
 5. **Check.** It looks at the screen again afterwards, and stops or tries again when something is off.
 
-To build your own, the board needs:
+### Build the board yourself
+
+You do not need a finished device; you can put the parts together yourself. There are two ways:
+
+**1. From ready-made parts, no circuit board to design.** These parts follow [PiKVM's DIY guide](https://docs.pikvm.org/v2/), which also shows the wiring and the power supply:
+
+| Part | What for |
+|---|---|
+| Raspberry Pi 4 (2 GB is enough) | the main board, runs Linux; its USB-C port can act as a USB keyboard and mouse |
+| HDMI-to-CSI bridge with the TC358743 chip | takes in the computer's picture, up to 1920×1080 at 50 Hz |
+| USB-C power splitter | power on one side, keyboard and mouse to the computer on the other |
+| microSD card of 16 GB or more, 5 V 3 A supply, HDMI and USB cables | system, power, connections; a computer with only USB-C also needs a USB-C to HDMI adapter |
+
+Built this way it takes two cables: HDMI for the picture, USB for the keyboard and mouse. Do not take a Raspberry Pi 5: PiKVM says it cannot use this kind of bridge.
+
+**2. Design your own board, with a single USB-C cable.** These are the two main chips on the board we got working, as a starting point:
+
+| Chip | What for |
+|---|---|
+| Axera AX620QP (AX620E series) | dual-core 32-bit ARM with an AI unit, with 512 MB of memory; the text models in this repository are converted for this series |
+| GSV1127 | hands the picture that comes in over USB-C to the main chip |
+
+**To be clear:** the code here has so far run on one AX620QP board only, and that board was ready-made, not our own design. As far as we know, nobody has finished either way yet, and we have no schematics to offer. For the Raspberry Pi, these parts have to change:
+
+- `box/src/eye.py`, `box/src/pic.c`, `box/src/S50kvm`: take the picture from the TC358743.
+- `box/src/eye_ax.c`: read text on the Pi instead; [the models as ONNX are here](https://huggingface.co/AXERA-TECH/PPOCR_v6/tree/main/onnx). The speed has not been measured.
+- `box/install.sh`: installation steps that suit the Pi's system.
+- `box/src/usb.sh`: uses Linux's standard USB gadget functions, so it should need little change.
+
+If you get it working, or get stuck, please open an issue.
+
+### What any other board needs
 
 | What | What for | Where in the code |
 |---|---|---|
@@ -153,7 +184,7 @@ To build your own, the board needs:
 | Linux, Python 3.12 with aiohttp and Pillow | the main program | the other files in `box/src/` |
 | A network | reaching the model; without one of its own, the box goes out through the computer over USB | `box/src/net.py` |
 
-Ours has a dual-core 32-bit ARM processor and 512 MB of memory, which is enough. **The code here has only ever run on that one board.** Capturing the picture, reading text and the installation are written for its chip and its system, so another board means changing those parts yourself.
+A dual-core 32-bit ARM processor and 512 MB of memory are enough. Capturing the picture, reading text and the installation are written for the AX620QP board, so another board means changing those parts yourself.
 
 ## Status
 
@@ -165,7 +196,7 @@ An early version. So far it has been installed and used with one board and one M
 | Conversation, voice, drawing on the screen, the list | Mac only |
 | The window that asks before sending or paying | written, not yet tried on a real machine |
 | Stopping when you touch the keyboard or mouse during jobs from the list | written, not yet tried on a real machine; with direct commands it was tried and does stop |
-| Another board | not tried |
+| A board you put together or designed yourself | not tried yet; [parts and what to change](#build-the-board-yourself) |
 | Unlocking a locked screen by itself | works, Mac only; tried twice on a real lock screen, and both jobs were done |
 | The box alone, with the app on the computer closed | looking, clicking and dragging work; voice, the task list and unlocking need the app |
 | Windows and Linux helpers | written and compiled, never run on a real machine |
