@@ -22,6 +22,11 @@ def mods(combo):
 
 
 class Hands:
+    check = None  # bound only while the box has control
+    _releasing = False
+    _keys_down = False
+    _button_up = None
+
     def __init__(self):
         self.kb, self.ms = (os.open(f"/dev/hidg{i}", os.O_RDWR | os.O_NONBLOCK) for i in (0, 1)); self.pos = (W // 2, H // 2); self.held = 0; self.mine = time.monotonic()
 
@@ -29,17 +34,44 @@ class Hands:
         t = time.monotonic()
         while time.monotonic() - t < 1:
             try:
-                if select.select([], [fd], [], 0.2)[1]: os.write(fd, bytes(report)); self.mine = time.monotonic(); return
+                ready = select.select([], [fd], [], 0.02 if self.check else 0.2)[1]
+                # The person can take over during the wait for the USB port.
+                if not self._releasing and self.check: self.check()
+                if ready: os.write(fd, bytes(report)); self.mine = time.monotonic(); return
             except BlockingIOError: pass
             except OSError: time.sleep(0.05)
         raise Unplugged("键盘鼠标送不到电脑：线没插好，或电脑睡着了")
+
+    def _send(self, fd, report):
+        if self.check: self.check()
+        self._out(fd, report)
+        if fd == self.kb: self._keys_down = True
+        elif report[0]: self._button_up = (0, *report[1:5], 0, 0)
+
+    def _release(self, fd):
+        """Only releases bypass a stop. Repeat the last HID coordinates verbatim:
+        pos may still be the start of an interrupted drag, or the desktop sign."""
+        self._releasing = True
+        try:
+            if fd == self.kb:
+                if self._keys_down:
+                    self._out(fd, bytes(8))
+                    self._keys_down = False
+            else:
+                self.held = 0
+                if self._button_up:
+                    self._out(fd, self._button_up)
+                    self._button_up = None
+        finally: self._releasing = False
 
     # ---- mouse ----
     area = (0, 0, W, H)  # where the computer's screen lies in the picture
     last = None  # the place in the last report. Not always pos: that is where the next move begins, and a piece of work begins at the sign (steps.py, do)
 
     def _at(self, x, y, wheel=0, pan=0):
-        self.last = x, y; x0, y0, w, h = self.area; ax, ay = (max(0, min(32767, int((v + 0.5) * 32768 / n))) for v, n in ((x - x0, w), (y - y0, h))); self._out(self.ms, (self.held, ax & 255, ax >> 8, ay & 255, ay >> 8, wheel & 255, pan & 255))
+        x0, y0, w, h = self.area; ax, ay = (max(0, min(32767, int((v + 0.5) * 32768 / n))) for v, n in ((x - x0, w), (y - y0, h)))
+        self._send(self.ms, (self.held, ax & 255, ax >> 8, ay & 255, ay >> 8, wheel & 255, pan & 255))
+        self.last = x, y
 
     def move(self, x, y, base=0.06, per=0.06):
         (x0, y0), d = self.pos, math.dist(self.pos, (x, y)); dur = base + per * math.log2(1 + d / 20) if d > 1 else 0; bend = random.uniform(-0.06, 0.06) * d; t0 = time.monotonic()
@@ -50,24 +82,25 @@ class Hands:
         self._at(x, y); self.pos = (x, y)
 
     def keep(self, seconds, check=None):
-        """Whatever is down stays down so long. check: asked every 0.1 s, raises when the person took over or said stop; the finally of the caller lets go."""
+        """Poll even while a key or button stays down, until its caller releases it."""
         end = time.monotonic() + seconds
         while (d := end - time.monotonic()) > 0:
+            if self.check: self.check()
             if check: check()
-            time.sleep(min(d, 0.1))
+            time.sleep(min(d, 0.02 if self.check else 0.1))
 
     def click(self, x=None, y=None, button="left", times=1, hold=0, check=None):
         """hold: a long press, seconds the button stays down."""
         if x is not None: self.move(x, y)
         for k in range(times):
             time.sleep(0.04)
-            try: self.held = BUTTON[button]; self._at(*self.pos); self.keep(hold, check) if hold else time.sleep(0.06)
-            finally: self.held = 0; self._at(*self.pos)
+            try: self.held = BUTTON[button]; self._at(*self.pos); self.keep(hold or 0.06, check if hold else None)
+            finally: self._release(self.ms)
 
     def drag(self, x, y, hold=0, check=None):
         """hold: seconds the button stays down before it moves (things that have to be held a while before they come loose)."""
-        try: self.held = 1; self._at(*self.pos); self.keep(max(0.12, hold), check if hold else None); self.move(x, y, 0.2, 0.1); time.sleep(0.12)
-        finally: self.held = 0; self._at(*self.pos)
+        try: self.held = 1; self._at(*self.pos); self.keep(max(0.12, hold), check if hold else None); self.move(x, y, 0.2, 0.1); self.keep(0.12)
+        finally: self._release(self.ms)
 
     @contextlib.contextmanager
     def holding(self, combo):
@@ -76,14 +109,14 @@ class Hands:
         m = mods(combo)
         if m is None: raise ValueError(f"「{combo}」不是 ctrl、shift、alt、cmd 这几个键")
         if not m: yield; return
-        try: self._out(self.kb, (m, 0, 0, 0, 0, 0, 0, 0)); time.sleep(0.05); yield; time.sleep(0.05)
-        finally: self._out(self.kb, bytes(8)); time.sleep(0.03)
+        try: self._send(self.kb, (m, 0, 0, 0, 0, 0, 0, 0)); time.sleep(0.05); yield; time.sleep(0.05)
+        finally: self._release(self.kb); time.sleep(0.03)
 
     turned = 0
 
     def wheel(self, n, side=False, gap=0.02):
         """n single notches, one every gap seconds; side: the wheel that rolls to the left and right. Begins after a pause: macOS speeds up for as long as notches keep coming."""
-        time.sleep(max(0, 0.25 - (time.monotonic() - self.turned)))
+        self.keep(max(0, 0.25 - (time.monotonic() - self.turned)))
         for _ in range(abs(n)): self._at(*self.pos, **{"pan" if side else "wheel": 1 if n > 0 else -1}); self.turned = time.monotonic(); time.sleep(gap)
 
     # ---- keyboard ----
@@ -96,11 +129,11 @@ class Hands:
             elif k in K: keys.append(K[k])
             else: raise ValueError(f"没有「{k}」这个键")
         try:
-            if mods: self._out(self.kb, (mods, 0, 0, 0, 0, 0, 0, 0)); time.sleep(0.03)
-            if keys: self._out(self.kb, [mods, 0] + (keys + [0] * 6)[:6]); time.sleep(0.04)
+            if mods: self._send(self.kb, (mods, 0, 0, 0, 0, 0, 0, 0)); time.sleep(0.03)
+            if keys: self._send(self.kb, [mods, 0] + (keys + [0] * 6)[:6]); time.sleep(0.04)
             if hold: self.keep(hold, check)
-            if mods and keys: self._out(self.kb, (mods, 0, 0, 0, 0, 0, 0, 0)); time.sleep(0.02)
-        finally: self._out(self.kb, bytes(8))
+            if mods and keys: self._send(self.kb, (mods, 0, 0, 0, 0, 0, 0, 0)); time.sleep(0.02)
+        finally: self._release(self.kb)
 
     led = 0
 
@@ -113,8 +146,8 @@ class Hands:
             self.led = b[-1]
 
     def tap(self, k, hold):
-        try: self._out(self.kb, (MOD.get(k, 0), 0, K.get(k, 0), 0, 0, 0, 0, 0)); time.sleep(hold)
-        finally: self._out(self.kb, bytes(8)); time.sleep(0.12)
+        try: self._send(self.kb, (MOD.get(k, 0), 0, K.get(k, 0), 0, 0, 0, 0, 0)); self.keep(hold)
+        finally: self._release(self.kb); time.sleep(0.12)
 
     def type(self, text, before=None, gap=0.012):
         """Letters, digits and signs of a US keyboard. before: asked before every key."""
@@ -122,12 +155,11 @@ class Hands:
             if before: before()
             k = "enter" if c == "\n" else "tab" if c == "\t" else UP.get(c) or c.lower(); m = 2 if c in UP or c.isupper() else 0
             if k not in K: raise ValueError(f"键盘上没有「{c}」")
-            try: self._out(self.kb, (m, 0, K[k], 0, 0, 0, 0, 0)); time.sleep(0.012)
-            finally: self._out(self.kb, bytes(8))
+            try: self._send(self.kb, (m, 0, K[k], 0, 0, 0, 0, 0)); time.sleep(0.012)
+            finally: self._release(self.kb)
             time.sleep(gap)
 
     def rest(self):
-        self.held = 0
-        for fd, r in ((self.kb, bytes(8)), (self.ms, None)):
-            try: os.write(fd, r) if r else self.last and self._at(*self.last)  # the same place as last time: the computer lets go of the button and leaves the mouse where the person has it
+        for fd in (self.kb, self.ms):
+            try: self._release(fd)
             except (OSError, Unplugged): pass

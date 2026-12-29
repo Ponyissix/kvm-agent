@@ -93,6 +93,8 @@ The Skydive column was checked on 18 December 2026 and may change.
 
 - **It works at the locked screen.** Save your login password under `离开时执行` in the settings, and once you are away it unlocks the Mac, does what is on the list and locks it again. Save none and it never unlocks. Mac only.
 - **A task list: it waits its turn.** While you are using the computer, jobs from other agents go on a list; click the arrow icon on the desktop to see it. Once you have not touched the keyboard or mouse for 3 minutes, nobody is speaking and no film or meeting is on, it does them one by one. Touch either and it stops; the rest waits for the next time. Change the time or switch it off under `离开时执行` in the settings.
+- **You have priority on Mac.** The pointer is blue-grey when idle and orange while KVMBox has control. Direct commands wait for 8 seconds of inactivity. Move the mouse, click, scroll or type to interrupt. KVMBox then needs a full minute without input before it can take control again. Update both the box and the Mac helper to use this feature.
+- **Open a WeChat group on Mac.** Use `chat 群:示例群` as a `do` step to open a group without sending anything. KVMBox checks the current chat and recent chats, then searches by full name and keywords. It checks the group title and member count before sending and stops if it cannot distinguish groups with the same name.
 - **Hand over the whole job.** Your agent says what it wants with `task`: the box looks, acts and checks by itself, then returns the result and a screenshot. Your agent does not have to steer every click.
 - **Cheap to run.** In one hour of logged use, DeepSeek flash did 49 jobs for 0.43 yuan (about 6 US cents) in model fees; larger models cost a lot more.
 
@@ -102,7 +104,7 @@ You can also use it directly, without another agent:
 - **Any model.** Claude, OpenAI, Gemini, DeepSeek, Qwen, Kimi, GLM, Doubao, OpenRouter, or Ollama and LM Studio on your own computer: pick one and enter its key. For anything else enter the address and the model's name. Anthropic Messages, OpenAI Chat Completions and OpenAI Responses are all understood, and the app finds out which one it is. The model has to support tools; it does not have to see pictures. A button tries it out and tells you whether it works. Keys are kept in the Mac's keychain, with an encrypted copy in the box. Tried with a real key so far: DeepSeek, in two of the formats, and Qwen. The others follow their makers' documentation and were tested against simulated servers.
 - **It can point.** Ask "where do I change this?" and it circles the place on your screen.
 - **Learns.** After a job it looks back in the background and writes the steps that worked down as a skill, so the next job of that kind takes one go. When a skill stops working it is changed; when the change does not hold, the old version comes back. Say "from now on always…" and it remembers that too. Read, change or delete all of it in the settings, or switch it off there; underneath it is plain files in `~/Library/Application Support/KVMBox/learned`.
-- **Installs itself.** The box carries a small USB disk. On a new computer the installer window opens by itself.
+- **Nothing to download.** The box carries a small USB disk. On a new computer, open the disk "KVM", double-click KVMBox and agree once.
 
 ## Connect your agent
 

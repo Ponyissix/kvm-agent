@@ -1,7 +1,7 @@
 """The program of the box: keyboard, mouse, picture, reading and the MCP door, all in here.
     https://glkvm.local:8443/mcp      for any agent (Authorization: Bearer <key>): look and do, and task, a whole thing that the assistant in here does (brain.py)
     the USB cable                     the same door for agents on the computer itself, through the little program there (KVMBox), which also tells us the names of
-                                      controls, sets the clipboard and says whether somebody is there. A computer without it gets the box's disk, and its window opened"""
+                                      controls, sets the clipboard and says whether somebody is there. A computer without it gets the box's disk; the person double-clicks KVMBox on it"""
 import asyncio, base64, concurrent.futures, glob, hmac, json, os, secrets, select, signal, ssl, subprocess, sys, threading, time, traceback, tty
 from aiohttp import WSMsgType, web
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -76,6 +76,8 @@ class Helper:
         """Where its own line lies over the screen. While we work it is there before it has told us so."""
         return (self.shown or (self.zone if self.watching else ())) if self.here else ()
 
+    takeover = 0.0  # independent of the mixed HID idle timer, even mid-drag
+
     def watch(self, on):
         self.watching = on
         if self.here: self.send({"watch": on})
@@ -115,6 +117,7 @@ class Helper:
             if way == "cable" and time.monotonic() - self.asked > 1: self.asked = time.monotonic(); send({"hello": 1})  # we were started anew: who is there?
         elif "now" in j: self.took(j["now"])
         elif "ours" in j: self.shown = tuple(j["ours"])
+        elif j.get("takeover") and self.watching: self.takeover = time.monotonic()
         elif "stop" in j: self.halt = time.monotonic(); self.held = -9  # the person said stop, or something new
         elif "hold" in j: self.held = time.monotonic() if j["hold"] else -9  # they are still saying it
         elif "bye" in j or "later" in j: self.send = None; self.hello = {}; self.state = None; self.window = -1 if "later" in j else time.monotonic()
@@ -171,6 +174,12 @@ DISK = os.path.join(HERE, "disk.img")
 def disk(file=""): subprocess.run([os.path.join(HERE, "usb.sh"), "disk"] + ([file] if file else []))
 
 
+def due(known, plugged, desktop):
+    """Is it time to show the disk? After so many seconds on the cable, and with a desktop to be seen. A box that comes from a computer with the program may be in the same one, just switched on,
+    and the program still starting: there it waits for the desktop, and only when none is ever recognized it goes by the time alone."""
+    return desktop >= 40 or plugged >= 300 if known else plugged >= 4
+
+
 class Box:
     def __init__(self):
         os.makedirs(KEEP, mode=0o700, exist_ok=True)
@@ -179,17 +188,22 @@ class Box:
         if not os.path.exists(CERT): subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3650", "-subj", "/CN=glkvm.local", "-addext", "subjectAltName=DNS:glkvm.local", "-keyout", PRIV, "-out", CERT], check=True, capture_output=True); os.chmod(PRIV, 0o600)
         self.key = open(KEY).read().strip(); self.helper = Helper(); self.one = concurrent.futures.ThreadPoolExecutor(1); self.steps = None; self.busy = False; self.tools = TOOLS; self.who = {}; self.icons = Icons(L, os.path.join(KEEP, "icons.jsonl")); self.atlas = Atlas(os.path.join(KEEP, "atlas.jsonl")); self.atlas.tame = tame; self.brain = Brain(self, os.path.join(KEEP, "mind"))
 
-    def start(self): e = Eye(); e.ours = self.helper.ours; s = Steps(e, Hands(), self.helper); s.find = self.find; s.icons = self.icons; s.atlas = self.atlas; s.eyes = lambda: self.helper.here or self.brain.ready(); return s
+    def start(self): e = Eye(); e.ours = self.helper.ours; s = Steps(e, Hands(), self.helper); s.find = self.find; s.judge = self.judge; s.icons = self.icons; s.atlas = self.atlas; s.eyes = lambda: self.helper.here or self.brain.ready(); return s
+
+    def thought(self, c, wait):
+        """What the assistant finds out, for the working thread. None when it takes too long or somebody says stop."""
+        f = asyncio.run_coroutine_threadsafe(c, self.helper.loop); t = time.monotonic()
+        while True:
+            try: return f.result(0.2)
+            except concurrent.futures.TimeoutError:
+                if time.monotonic() - t > wait or self.helper.halt > t: f.cancel(); return None
+            except concurrent.futures.CancelledError: return None
+
+    def judge(self, Q, jpeg, wait=12): return self.thought(self.brain.judge(Q, jpeg), wait) if self.brain.ready() else None
 
     def find(self, what, picture, wait, at=None):
         """From the working thread: where a thing without a name is. The assistant in here looks; as long as it has no key the program on the computer does."""
-        if self.brain.ready():
-            f = asyncio.run_coroutine_threadsafe(self.brain.point(what, base64.b64decode(picture), at), self.helper.loop); t = time.monotonic()
-            while True:
-                try: return f.result(0.2)
-                except concurrent.futures.TimeoutError:
-                    if time.monotonic() - t > wait or self.helper.halt > t: f.cancel(); return None
-                except concurrent.futures.CancelledError: return None
+        if self.brain.ready(): return self.thought(self.brain.point(what, base64.b64decode(picture), at), wait)
         return self.helper.ask("point", wait, thing=what, picture=picture) if self.helper.here else None
 
     def work(self, steps, picture, feed=None, there=""):
@@ -289,26 +303,29 @@ class Box:
         await r.cleanup()
 
     async def greet(self):
-        """Plugged into a computer that does not know us: its window opens by itself. Once for every time the cable goes in; three tries when something is in the way."""
-        seen, tries = None, 0; h = self.helper; state = glob.glob("/sys/class/udc/*/state")[0]; loop = asyncio.get_running_loop()
+        """Plugged into a computer that does not know us: our small disk appears there, once for every time the cable goes in. The person opens it and double-clicks KVMBox.
+        No key is pressed for that and nothing is clicked."""
+        since, seen, shown, system = None, None, False, ""; h = self.helper; state = glob.glob("/sys/class/udc/*/state")[0]; loop = asyncio.get_running_loop()
         while True:
             await asyncio.sleep(2); now = open(state).read().strip(); on = now == "configured"
-            if now == "not attached": self.brain.safe.leave(); self.brain.net.lost()  # out of the computer: the keys are locked until it is in one that it knows
-            if not on: seen, tries = None, 0; h.window = 0; continue
+            if now == "not attached":  # out of the computer: the keys are locked until it is in one that it knows
+                self.brain.safe.leave(); self.brain.net.lost()
+                if shown: disk()  # the next computer may be one that has the program
+                shown = False
+            if not on: since, seen, system = None, None, ""; h.window = 0; continue  # asleep: the disk stays where it is
+            since = since or time.monotonic()
             if h.here:
                 seen = None
                 if h.way == "cable" and not self.known(): self.known(True)
                 continue
-            if h.window or tries >= 3 or self.busy or not self.steps: continue
-            try:
-                if seen is None or tries: what = await loop.run_in_executor(self.one, self.sight); seen = (seen or time.monotonic()) if what else None
-                # The box came from a computer that has the program: this may be the same one, just switched on, and the program still starting
-                if seen is None or time.monotonic() - seen < (40 if self.known() else 4) + 25 * tries: continue
-                tries += 1; self.busy = True; r = await loop.run_in_executor(self.one, self.pop, tries); print("window:", r, flush=True)
-            except NoPicture: seen = None  # asleep or switched off
-            except Exception as x: print("window:", repr(x), flush=True); self.steps.hands.rest()
-            finally: self.busy = False
-            await asyncio.sleep(8)
+            if h.window or self.busy or not self.steps or shown and system: continue
+            try: what = await loop.run_in_executor(self.one, self.sight)
+            except Exception as x:  # asleep, switched off or no picture: the disk does not need one
+                what = ""
+                if not isinstance(x, NoPicture): print("disk:", repr(x), flush=True)
+            if what: system = self.steps.conf["os"] = what
+            seen = (seen or time.monotonic()) if what else None; t = time.monotonic()
+            if not shown and not h.here and due(self.known(), t - since, t - seen if seen else 0): shown = True; await loop.run_in_executor(self.one, disk, DISK); self.known(False); print("disk: shown", flush=True)
 
     def known(self, v=None):
         c = self.steps.conf
@@ -316,22 +333,6 @@ class Box:
         return bool(c.get("known"))
 
     def sight(self): s = self.steps; s.hands.area = (0, 0, W, H); return s.desktop()
-
-    def pop(self, n):
-        s = self.steps; what = s.desktop()
-        if not what: return "no desktop"
-        if n == 1: disk(DISK); time.sleep(4)
-        a = s.look(); time.sleep(1.5)
-        if a.diff(s.look()) > 0.02: return "somebody is busy"
-        s.conf["os"] = what
-        try:
-            r = s.pop()
-            if r != "opened": s.pic.image().save("/tmp/pop.jpg", quality=80)  # where it got stuck
-            return r
-        finally:
-            s.hands.rest()
-            if s.back: s.switch(s.back); s.back = None
-            self.known(False)
 
     def warm(self):
         """Everything loaded before the first question comes."""

@@ -2,9 +2,14 @@
 # The small disk a new computer finds in the box: the programs for it, nothing secret. Run app/mac/build.sh first when that changed.
 set -e; cd "${0:A:h}"; export COPYFILE_DISABLE=1; T=$(mktemp -d)
 cat > "$T/README.txt" <<'TXT'
+第一次用，要装一个小程序：
+
 Mac：双击 KVMBox，点「同意并安装」。
-Windows：双击 KVMBox.exe。
-Linux：在终端运行 python3 kvmbox.py（在这个盘的文件夹里）。
+Windows：双击 KVMBox.exe，点「同意并安装」。
+Linux：在这个盘的文件夹里打开终端，运行 python3 kvmbox.py。
+
+Mac 若弹出「键盘设置助理」，关掉就行。
+装好以后开机自动运行，不用再打开这个盘。
 TXT
 cp -R ../app/mac/build/KVMBox.app "$T/"; for f in ../app/windows/build/KVMBox.exe ../app/linux/kvmbox.py; do [ -f $f ] && cp $f "$T/" || true; done
 find "$T" -name "._*" -delete

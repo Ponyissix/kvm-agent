@@ -189,11 +189,6 @@ final class Relay {
 }
 
 extension Brain {
-    /// One question without tools, to the model that is chosen. Nil: it could not be asked.
-    func quick(_ rules: String, _ text: String) async -> String? {
-        if boxed { return await seat?.think(rules, text) }; let m = of, k = env["KVM_API"] != nil ? "test" : await Vault.read(m.id)
-        return (try? await think(m, model, key: k, rules: rules, msgs: [["role": "user", "content": [["type": "text", "text": text]]]], tools: [])).map { said($0.content) }
-    }
     /// Asked from where the assistant is: what can be reached from this Mac says nothing about the box.
     private func fromBox(_ m: Maker) -> Bool { Seat.on && (seat?.known ?? false) && (m.keyless || seat!.has(m.id)) }
     func names(_ m: Maker) async -> [String] { fromBox(m) ? await seat!.offered(m) : await offered(m, key: Vault.read(m.id)) }

@@ -1,10 +1,12 @@
-// The one sign of this program: a pointer, in one colour. It lies big on the desktop, comes out from there as the pointer that works (Marks.swift) and goes back; the same shape stands in the chip,
+// The one sign of this program: a pointer, slate at rest and orange in control. It lies big on the desktop, comes out from there as the pointer that works (Marks.swift) and goes back; the same shape stands in the chip,
 // in the menu bar and in the program's icon. No gradient, no gloss, no shadow: a white rim is all that keeps it apart from what lies below.
 import AppKit
 import SwiftUI
 
 enum Sign {
     static let hue = NSColor(red: 1, green: 0.42, blue: 0.21, alpha: 1)
+    static let idle = NSColor(srgbRed: 0.32, green: 0.44, blue: 0.58, alpha: 1)
+    static func ink(active: Bool) -> NSColor { active ? hue : idle }
     /// Its side on the desktop, and while it works. Not bigger than that: the box leaves out 45 dots to the right of the tip and below.
     static let big: CGFloat = 36, small: CGFloat = 24
     /// Even on both sides of the line from its tip to the notch, 45 degrees down to the right, with the tip at the top left of a square of that side.
@@ -25,7 +27,8 @@ struct Arrow: Shape { func path(in r: CGRect) -> Path { let s = min(r.width, r.h
 /// With its rim.
 struct Pointer: View {
     var size = Sign.big
-    var body: some View { ZStack { Arrow().stroke(.white, style: StrokeStyle(lineWidth: size * 0.1, lineJoin: .round)); Arrow().fill(Color(nsColor: Sign.hue)) }.frame(width: size, height: size) }
+    var active = true
+    var body: some View { ZStack { Arrow().stroke(.white, style: StrokeStyle(lineWidth: size * 0.1, lineJoin: .round)); Arrow().fill(Color(nsColor: Sign.ink(active: active))) }.frame(width: size, height: size) }
 }
 /// The little label that goes with it, dark as the chip is.
 struct Tag<V: View>: View {

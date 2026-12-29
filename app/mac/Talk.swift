@@ -61,8 +61,17 @@ var ours = false
         line = l; brain = Brain(l, marks); later = Away(Queue(), brain, l); dot = Dot(later); bar = Bar(contentRect: NSRect(x: 0, y: 0, width: 340, height: 42), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); chip = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 120, height: 26), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); super.init()
         for p in [bar, chip] { p.level = .statusBar; p.isOpaque = false; p.backgroundColor = .clear; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary] }; bar.hasShadow = true; chip.hasShadow = false; bar.isMovableByWindowBackground = true; bar.delegate = self
         face = fill(bar, Face(t: self, b: brain).modifier(Hans())) { [weak self] z in self?.big = z; self?.place() }; mini = fill(chip, Chip(t: self).modifier(Hans())) { [weak self] z in self?.little = z; self?.pin() }
-        line.watched = { on in DispatchQueue.main.async { self.working = on; self.marks.follow(on); if on { self.away = true; self.done = "" } else if !self.brain.busy { self.brain.doing = ""; if self.done.isEmpty { self.done = self.due } }; self.arrange() } }
-        seen = brain.objectWillChange.sink { [weak self] in DispatchQueue.main.async { self?.arrange() } }; marks.changed = { [weak self] in self?.place() }; marks.nest = { [weak self] in self?.dot.tip }; dot.put = { [weak self] in self?.lies() }; marks.flown = { [weak self] in self?.arrange() }; marks.given = { [weak self] on in self?.bar.ignoresMouseEvents = !on; self?.chip.ignoresMouseEvents = !on; self?.dot.pin.ignoresMouseEvents = !on; if env["KVM_TRY"] != nil { print(String(format: "%.2f pointer %@ %.0f,%.0f", uptime(), on ? "back with the person" : "with the box", NSEvent.mouseLocation.x, NSEvent.mouseLocation.y)) } }
+        line.watched = { on in
+            if !on { DispatchQueue.main.async { self.mouseControl(false) } }
+        }
+        line.control = { [weak self] in
+            guard let self else { return "off" }
+            let state = self.marks.request()
+            if state == "ready" { self.mouseControl(true) }
+            return state
+        }
+        marks.interrupted = { [weak self] in self?.line.send(["takeover": true]) }
+        seen = brain.objectWillChange.sink { [weak self] in DispatchQueue.main.async { self?.arrange() } }; marks.changed = { [weak self] in self?.place() }; marks.nest = { [weak self] in self?.dot.tip }; dot.put = { [weak self] in self?.lies() }; marks.flown = { [weak self] in self?.arrange() }; marks.given = { [weak self] on in self?.dot.active = !on; self?.bar.ignoresMouseEvents = !on; self?.chip.ignoresMouseEvents = !on; self?.dot.pin.ignoresMouseEvents = !on; if env["KVM_TRY"] != nil { print(String(format: "%.2f pointer %@ %.0f,%.0f", uptime(), on ? "back with the person" : "with the box", NSEvent.mouseLocation.x, NSEvent.mouseLocation.y)) } }
         brain.free = { while self.bar.isKeyWindow { if !self.writing { self.release(); break }; try? await Task.sleep(nanoseconds: 100_000_000) } }
         line.point = { await self.brain.point($0, $1) }; line.task = { g, w, p, n in self.fit(); return await self.brain.hand(g, w, p, title: n) }; line.dropped = { if self.later.mode == .working { return }; if self.brain.onJob { self.brain.halt() } else if !self.brain.busy { self.brain.answer(false) } }; line.allow = { s, w in await self.brain.allow(s, w) }
         line.waits = { a, c in await self.later.ask(a, c) }; let news = later.queue.news; line.fresh = { news.take($0) }; later.heard = { !self.hearing.isEmpty }; later.changed = { [weak self] in DispatchQueue.main.async { self?.arrange() } }
@@ -125,6 +134,13 @@ var ours = false
     }
     func learnt(_ t: String, _ bad: Bool) { if brain.busy || working { return }; tells = false; done = t; own = t; fine = !bad; poor = bad; due = ""; last = 10; arrange(); linger() }
     @objc func anew() { brain.fresh(); brain.items = []; past = false }
+    private func mouseControl(_ on: Bool) {
+        guard working != on else { return }
+        working = on
+        self.marks.follow(on); if on { away = true; done = "" }
+        else if !brain.busy { brain.doing = ""; if done.isEmpty { done = due } }
+        arrange()
+    }
     /// In the settings it is a try of the new keys, or the way from there to the line.
     func hotkey() { if settings, bar.isVisible { if !keys.isEmpty { keys = "可用"; amiss = false } else { keep(); settings = false; open() } } else if bar.isVisible && bar.isKeyWindow { hear() } else { open() } }
     func close() { typist.end(); if settings { keep() } else if listening { mute() }; marks.clear(); shut() }

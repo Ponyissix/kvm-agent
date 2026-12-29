@@ -14,6 +14,9 @@ func all(_ fd: Int32, _ d: Data) -> Bool { d.withUnsafeBytes { p in var i = 0; w
 final class Line {
     var fd: Int32 = -1, watching = false, heard = 0.0, trusted = false, quit = false; let lock = NSLock(), clip = Clip(), work = DispatchQueue(label: "ask", attributes: .concurrent)
     var waiting: [Int: (Data?) -> Void] = [:], n = 0; var changed: () -> Void = {}, step: (String) -> Void = { _ in }, watched: (Bool) -> Void = { _ in }, said: (String) -> Void = { _ in }, point: (String, Data) async -> J = { _, _ in [:] }, task: (String, String, Bool, String) async -> [J] = { _, _, _, _ in [["type": "text", "text": "没有动：KVMBox 还没装好"]] }, allow: (String, String) async -> String? = { _, _ in "没有动：KVMBox 还没装好" }, dropped: () -> Void = {}
+    /// "watch" only streams screen status. Permission to take the pointer is
+    /// checked on the main thread, before the first input report.
+    var control: @MainActor () -> String = { "off" }
     /// Where our own line lies over the screen, for the box to leave out: `zone` while it works, `mine` what is there now. Both in the box's dots.
     private var zone: [Int] = [], mine: [Int] = []
     func ours(_ z: [Int], _ m: [Int]) { lock.lock(); let new = z != zone, told = m != mine; zone = z; mine = m; lock.unlock(); if new { hello() } else if told { send(["ours": m]) } }
@@ -32,7 +35,7 @@ final class Line {
 
     func send(_ o: Any) { let d = json(o) + Data([10]); lock.lock(); defer { lock.unlock() }; if fd >= 0 { _ = all(fd, d) } }  // when the cable is out, read() notices and closes
     func hello() { lock.lock(); let z = zone, m = mine; lock.unlock(); let f = Fit(); trusted = AXIsProcessTrusted(); let nat = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
-        send(["hello": ["os": "mac", "natural": nat, "screen": [f.w, f.h], "area": f.area, "ax": trusted, "installed": installed, "version": version, "can": ["quit", "trace", "raise"] + (seated ? ["confirm", "net", "agent"] : []), "ours": z] as J]); if !m.isEmpty { send(["ours": m]) } }
+        send(["hello": ["os": "mac", "natural": nat, "screen": [f.w, f.h], "area": f.area, "ax": trusted, "installed": installed, "version": version, "can": ["quit", "trace", "raise", "control"] + (seated ? ["confirm", "net", "agent"] : []), "ours": z] as J]); if !m.isEmpty { send(["ours": m]) } }
 
     func start() {
         Thread.detachNewThread { [self] in while !quit { if fd < 0 { connect() }; if fd >= 0 { read() } else { sleep(1) } } }
@@ -65,7 +68,7 @@ final class Line {
     /// Nobody will answer these any more.
     func drop() { lock.lock(); let w = waiting; waiting = [:]; lock.unlock(); for f in w.values { f(nil) } }
     func got(_ m: J, _ raw: Data) {
-        if m["hello"] != nil { drop(); hello(); greeted(); return }  // the box was started anew and asks who is there
+        if m["hello"] != nil { watching = false; watched(false); drop(); hello(); greeted(); return }  // the box was started anew and asks who is there
         if let s = m["doing"] as? String { step(s); DispatchQueue.main.async { self.out(m) } }
         else if m["went"] != nil || m["seen"] != nil { DispatchQueue.main.async { self.out(m) } }
         else if let w = m["watch"] as? Bool { watching = w; watched(w); if !w { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if !self.watching { self.clip.back() } } } }
@@ -73,6 +76,13 @@ final class Line {
         else if let e = m["mind"] as? J { DispatchQueue.main.async { self.mind(e) } }
         else if m["net"] != nil { way.got(m) }
         else if let i = m["id"] as? Int, let q = m["ask"] as? String {
+            if q == "control" {
+                DispatchQueue.main.async { [self] in
+                    let state = watching && !locked() ? control() : "off"
+                    send(["id": i, "data": state] as J)
+                }
+                return
+            }
             if ["confirm", "clear", "mark", "later", "gate"].contains(q) { Task { send(["id": i, "data": await asks(q, m)] as J) }; return }
             if q == "agent" {  // it came to the box over the network, and is treated like those on this Mac. `sid`: the number of its conversation
                 let s = m["sid"] as? String ?? ""; lock.lock(); if far.count > 100 { far = [:] }; let c = far[s] ?? Caller(); if !s.isEmpty { c.from = "net " + s }; far[s] = c; lock.unlock()

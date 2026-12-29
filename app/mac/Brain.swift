@@ -311,9 +311,15 @@ let markTool: J = ["name": "mark", "description": "在屏幕上画标注给用�
     /// What the box gave back, in the form for the model.
     func took(_ r: J?, _ steps: Bool, _ picture: Bool) async -> [J] {
         var c = (r?["result"] as? J)?["content"] as? [J] ?? [["type": "text", "text": (r?["error"] as? J)?["message"] as? String ?? "盒子没有回答"]]; if steps { let d = (c.first?["text"] as? String ?? "").components(separatedBy: "\n用时")[0]; lesson.did.append(d); if onJob { trail.append(d) } }
-        if let t = c.first?["text"] as? String, t.contains("负责人动了鼠标或键盘") {
+        let status = (c.first?["text"] as? String ?? "").components(separatedBy: "\n用时")[0]
+        if steps && (status.contains("负责人动了鼠标或键盘，已交还控制权") || status.hasPrefix("有人在用电脑")) {
+            if let cameBack { cameBack() } else { stopped = true }
+            return c
+        }
+        if let t = c.first?["text"] as? String, status.contains("负责人动了鼠标或键盘") {
             if let cameBack { cameBack(); return [["type": "text", "text": "用户回来了，停在这里。"]] }
             doing = "等待你停止操作"; let from = uptime(); while idle() < 2, uptime() - from < 60, !stopped, pending.isEmpty { try? await Task.sleep(nanoseconds: 200_000_000) }
+            if idle() < 2 { stopped = true; return c }
             // what the box wrote down is how it looked when they began. They may have done it themselves since then: only what is there now counts
             if !stopped, pending.isEmpty, let r = object(await call("tools/call", ["name": "look", "arguments": ["picture": picture]]))?["result"] as? J, r["isError"] == nil, let n = r["content"] as? [J], let now = n.first?["text"] as? String {
                 c = n; c[0]["text"] = t.components(separatedBy: "\n用时")[0] + "\n他停手了。这是屏幕现在的样子，先对照他要的：已经办成了，就说一句办好了，结束；没办成，才接着做剩下的。\n" + now.trimmingCharacters(in: .whitespacesAndNewlines)

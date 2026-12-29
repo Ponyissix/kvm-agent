@@ -8,11 +8,11 @@ import SwiftUI
 
 /// The sign at rest, and the label in its notch: how many things are on the list, how many seconds are left, or that something is finished. At work there is nothing of it here (Marks.swift).
 struct Orb: View {
-    @ObservedObject var a: Away; @ObservedObject var q: Queue; let near: Bool, busy: Bool
+    @ObservedObject var a: Away; @ObservedObject var q: Queue; let near: Bool, busy: Bool, active: Bool
     static let size = CGSize(width: 76, height: 56), tip = CGPoint(x: 6, y: 6)
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Pointer().scaleEffect(near ? 1.06 : 1, anchor: .topLeading).animation(.easeOut(duration: 0.15), value: near).offset(x: Self.tip.x, y: Self.tip.y)
+            Pointer(active: active).scaleEffect(near ? 1.06 : 1, anchor: .topLeading).animation(.easeOut(duration: 0.15), value: near).offset(x: Self.tip.x, y: Self.tip.y)
             if !busy { label.offset(x: Self.tip.x + Sign.big * 0.68, y: Self.tip.y + Sign.big * 0.68) }
         }.frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
             .accessibilityElement().accessibilityLabel(q.open.isEmpty ? "KVMBox" : "KVMBox，\(q.open.count) 项任务").accessibilityHint("打开任务列表").accessibilityAddTraits(.isButton)
@@ -67,6 +67,7 @@ final class Knob: NSView {
     /// The way into the settings, and the menu of a right click.
     var setup: () -> Void = {}, menu: () -> NSMenu? = { nil }
     /// Something is being done: no list, no label. `lent`: the sign is out, it is the pointer the box works with. `put`: it lies somewhere else now.
+    @Published var active = false
     @Published var hidden = false { didSet { if hidden != oldValue { arrange() } } }
     var lent = false { didSet { if lent != oldValue { arrange() } } }
     var put: () -> Void = {}
@@ -106,7 +107,7 @@ final class Knob: NSView {
         let r = NSRect(origin: o, size: s); if sheet.frame != r { sheet.setFrame(r, display: true) }; high.frame = NSRect(origin: .zero, size: s); sheet.invalidateShadow()
     }
 }
-struct Round: View { @ObservedObject var d: Dot; let a: Away, q: Queue; var body: some View { Orb(a: a, q: q, near: d.near || d.open, busy: d.hidden) } }
+struct Round: View { @ObservedObject var d: Dot; let a: Away, q: Queue; var body: some View { Orb(a: a, q: q, near: d.near || d.open, busy: d.hidden, active: d.active) } }
 
 // ---- the list ----
 struct List: Rows {

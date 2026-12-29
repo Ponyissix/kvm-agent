@@ -1,4 +1,4 @@
-// What comes up by itself when the box is plugged into a new Mac: one window, one button, and no other window after it. And the start of everything else.
+// What the person sees after a double click on KVMBox on the box's disk: one window, one button, and no other window after it. And the start of everything else.
 import AppKit
 import SwiftUI
 

@@ -1,6 +1,6 @@
 // What the assistant shows on the screen: a pointer of its own beside the person's, and circles, arrows and words when it explains something.
 // Nothing here can be clicked; the mouse goes through to what lies below. The box sees these drawings too, so they are gone before it works, and the pointer
-// does not change while it works: to the box a hundred changed dots mean that a click was answered.
+// keeps a steady colour while it works: to the box a hundred changed dots mean that a click was answered.
 import AppKit
 import IOKit
 
@@ -17,6 +17,9 @@ enum Real {
 
 /// Whose mouse or keyboard an event came from: the box's (true), a person's (false), neither (nil). Field 87 is written down nowhere; other programs for mice have relied on it for years.
 enum Source {
+    static let inputs: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+        .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp,
+        .scrollWheel, .keyDown, .keyUp, .flagsChanged]
     private static var known: [Int64: Bool] = [:]
     static func box(_ e: NSEvent) -> Bool? {
         guard let i = e.cgEvent?.getIntegerValueField(CGEventField(rawValue: 87)!), i != 0 else { return nil }; if let b = known[i] { return b }
@@ -25,16 +28,36 @@ enum Source {
     }
 }
 
+/// A fresh command waits for a real pause. After a handoff even a new command
+/// must wait for a full minute of quiet. A short pause in typing is not consent.
+struct PointerPriority {
+    static let pause = 8.0
+    private var handed: Double?
+    private var lastBox = -Double.infinity
+
+    mutating func box(at t: Double) { lastBox = t }
+    mutating func yieldToUser(at t: Double) { handed = t }
+    mutating func request(at t: Double, idle: Double, held: Bool) -> String {
+        if let handed, min(t - handed, idle) < 60 { return "interrupted" }
+        if held { return "wait" }
+        // Keep consecutive steps fast only when we actually saw the last event
+        // come from the box. An intervening click or key invalidates that fact.
+        if idle < Self.pause && abs(t - idle - lastBox) > 0.04 { return "wait" }
+        handed = nil
+        return "ready"
+    }
+}
+
 final class Marks: NSObject {
     /// `stage` has its zero at the top left. It has to be a layer of its own: the view sets the direction of the outermost one itself, and everything stood upside down.
-    let panel: NSPanel, top = CALayer(), stage = CALayer(), drawn = CALayer(), yours = CALayer(), pointer = CALayer(); let colour = Sign.hue
+    let panel: NSPanel, top = CALayer(), stage = CALayer(), drawn = CALayer(), yours = CALayer(), pointer = CALayer(); let colour = Sign.hue, ink = CAShapeLayer()
     var wipe: DispatchWorkItem?, ears: [Any] = [], born = -9.0; private(set) var rects: [CGRect] = []; var changed: () -> Void = {}
     override init() {
         panel = NSPanel(contentRect: NSScreen.screens.first?.frame ?? .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); super.init()
         panel.level = .screenSaver; panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.ignoresMouseEvents = true; panel.hidesOnDeactivate = false; panel.animationBehavior = .none; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         let v = NSView(); v.layer = top; v.wantsLayer = true; panel.contentView = v; stage.isGeometryFlipped = true; top.addSublayer(stage); stage.addSublayer(drawn); stage.addSublayer(yours); stage.addSublayer(pointer)
         // the sign itself, small (Sign.swift): the box looks at what lies under it (it leaves out 35 dots to the left of the tip, 25 above, 45 to the right and below)
-        let p = Sign.path(Sign.small); for rim in [true, false] { let a = CAShapeLayer(); a.path = p; a.fillColor = rim ? nil : colour.cgColor; a.strokeColor = rim ? NSColor.white.cgColor : nil; a.lineWidth = Sign.small * 0.1; a.lineJoin = .round; pointer.addSublayer(a) }; pointer.isHidden = true
+        let p = Sign.path(Sign.small); for rim in [true, false] { let a = rim ? CAShapeLayer() : ink; a.path = p; a.fillColor = rim ? nil : Sign.idle.cgColor; a.strokeColor = rim ? NSColor.white.cgColor : nil; a.lineWidth = Sign.small * 0.1; a.lineJoin = .round; pointer.addSublayer(a) }; pointer.isHidden = true
         let c = NSCursor.arrow, i = c.image.size; yours.contents = c.image.layerContents(forContentsScale: 2); yours.bounds = CGRect(origin: .zero, size: i); yours.anchorPoint = CGPoint(x: c.hotSpot.x / i.width, y: c.hotSpot.y / i.height); yours.contentsGravity = .resize; yours.isHidden = true
     }
     var size: CGSize { panel.frame.size }
@@ -49,7 +72,7 @@ final class Marks: NSObject {
     /// The computer has one pointer only, and the box moves that one. So that there are two to see, the real one is hidden while the box works: ours shows where it is,
     /// and the person's stays as a picture where they left it. When the box rests, or a hand moves the mouse, the real one is back in the place of that picture.
     private(set) var acting = false, kept = false
-    private(set) var lent = false { didSet { if lent != oldValue { given(!lent) } } }
+    private(set) var lent = false { didSet { if lent != oldValue { quiet { ink.fillColor = Sign.ink(active: lent).cgColor }; given(!lent) } } }
     var given: (Bool) -> Void = { _ in }  // the person has the real one
     /// Where the sign on the desktop has its tip (Dot.swift). Nil: there is no sign.
     var nest: () -> CGPoint? = { nil }
@@ -58,10 +81,31 @@ final class Marks: NSObject {
     var flown: () -> Void = {}
     /// Counts the ways there and back: one that was overtaken by the next ends nothing.
     private var way = 0
-    private(set) var home = CGPoint.zero; private var last = CGPoint.zero, seat: CGPoint?, waits = false, since: Double?, handed = -9.0, ear: Any?, leave: DispatchWorkItem?, link: Any?, timer: Timer?
+    private(set) var home = CGPoint.zero; private var last = CGPoint.zero, seat: CGPoint?, waits = false, since: Double?, priority = PointerPriority(), inputMonitors: [Any] = [], leave: DispatchWorkItem?, link: Any?, timer: Timer?
+    var interrupted: () -> Void = {}
+    var monitorInput = true
+    func request() -> String {
+        if acting { return lent ? "ready" : "interrupted" }
+        let held = NSEvent.pressedMouseButtons != 0 ||
+            !NSEvent.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        return priority.request(at: uptime(), idle: idle(), held: held)
+    }
+
     func follow(_ on: Bool) {
-        if on == acting { return }; acting = on
-        if on { ear = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] in self?.moved($0) }; lend(NSEvent.mouseLocation) } else { if let e = ear { NSEvent.removeMonitor(e) }; ear = nil; back(home); if !kept { gone(4) } }
+        if on == acting { return }
+        acting = on
+        if on {
+            if monitorInput {
+                if let e = NSEvent.addGlobalMonitorForEvents(matching: Source.inputs, handler: { [weak self] in self?.input($0) }) { inputMonitors.append(e) }
+                if let e = NSEvent.addLocalMonitorForEvents(matching: Source.inputs, handler: { [weak self] in self?.input($0); return $0 }) { inputMonitors.append(e) }
+            }
+            lend(NSEvent.mouseLocation)
+        } else {
+            inputMonitors.forEach(NSEvent.removeMonitor)
+            inputMonitors.removeAll()
+            back(home)
+            if !kept { gone(4) }
+        }
     }
     /// The assistant is not finished: its pointer stays, thinking or not.
     func keep(_ on: Bool) { if on == kept { return }; kept = on; if !on, !acting { gone(1) } }
@@ -81,15 +125,33 @@ final class Marks: NSObject {
         waits = false; let flying = way % 2 == 1, from = flying ? pointer.presentation()?.position : out || Self.calm ? nil : nest().map(spot), big = flying ? pointer.presentation()?.value(forKeyPath: "transform.scale") as? CGFloat : nil
         quiet { if flying { way += 1; pointer.removeAllAnimations() }; pointer.position = spot(m); pointer.isHidden = false }; if let from { fly(from: from, to: spot(m), big ?? Sign.big / Sign.small, 1, 0.16) }; out = true; CATransaction.flush()
     }
-    private func back(_ p: CGPoint) {
+    private func back(_ p: CGPoint, restore: Bool = true) {
         guard lent else { return }; rest(); let f = panel.frame, q = NSScreen.screens.contains { $0.frame.contains(p) } ? p : CGPoint(x: max(f.minX, min(f.maxX - 1, p.x)), y: max(f.minY + 1, min(f.maxY, p.y)))
-        if Real.hidden { CGWarpMouseCursorPosition(CGPoint(x: q.x, y: f.maxY - q.y)); CGAssociateMouseAndMouseCursorPosition(1) }  // the second one: or the mouse is dead for a quarter of a second
+        if restore && Real.hidden && !waits { CGWarpMouseCursorPosition(CGPoint(x: q.x, y: f.maxY - q.y)); CGAssociateMouseAndMouseCursorPosition(1) }  // the second one: or the mouse is dead for a quarter of a second
         Real.hide(false); quiet { yours.isHidden = true }; lent = false
     }
-    func moved(_ e: NSEvent) {
-        guard let box = Source.box(e) else { return }
-        if box { if !lent, uptime() - handed > 0.3 { lend(home) }; waits = false; return }  // the hand only brushed against the mouse, the box goes on
-        handed = uptime(); if !lent { home = NSEvent.mouseLocation } else if NSEvent.pressedMouseButtons == 0 { home = CGPoint(x: home.x + e.deltaX, y: home.y - e.deltaY); back(home) }
+    private func input(_ e: NSEvent) {
+        let moved = e.type == .mouseMoved
+        let box = Source.box(e)
+        if box == true {
+            priority.box(at: e.timestamp)
+            if moved { waits = false }
+            return
+        }
+        // Ignore a stationary pointer notification (including our own warp).
+        if moved && e.deltaX == 0 && e.deltaY == 0 { return }
+        takeBack(dx: moved ? e.deltaX : 0, dy: moved ? e.deltaY : 0,
+                 dragging: NSEvent.pressedMouseButtons != 0)
+    }
+
+    /// Once the person takes over, late reports cannot borrow the mouse again.
+    /// While dragging, leave the cursor exactly where the hand put it.
+    func takeBack(dx: CGFloat, dy: CGFloat, dragging: Bool) {
+        guard acting && lent else { return }
+        priority.yieldToUser(at: uptime())
+        interrupted()
+        home = CGPoint(x: home.x + dx, y: home.y - dy)
+        back(home, restore: !dragging)
     }
     /// What is added to the place it has: it may be moved on meanwhile.
     private func fly(from a: CGPoint, to b: CGPoint, _ k: CGFloat, _ l: CGFloat, _ time: Double, stays: Bool = false) {

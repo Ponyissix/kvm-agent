@@ -27,6 +27,17 @@ def cut(image, r, size, ring=None):
     f = io.BytesIO(); i.save(f, "JPEG", quality=85); return f.getvalue()
 
 
+async def true(mouth, m, model, key, Q, jpeg, used=lambda u: None):
+    """Is it so, what these questions say of a piece of the screen? Asked all at once, and only when every answer is a clear 是. None: nobody could look at it."""
+    if mouth.shelf.learned(m, model)["blind"]: return None
+    before = least.set(True); p = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(jpeg).decode()}}
+
+    async def ask(q): a = await mouth.think(m, model, key, "", [{"role": "user", "content": [p, {"type": "text", "text": q + "只答「是」或「不是」。"}]}], []); used(a.use); return bare(said(a.content)).startswith("是")
+    try: A = await asyncio.gather(*map(ask, Q)); return None if mouth.shelf.learned(m, model)["blind"] else all(A)
+    except Exception: return None
+    finally: least.reset(before)
+
+
 async def sight(mouth, m, model, key, what, jpeg, used=lambda u: None, at=None):
     """Where `what` stands in the picture: x and y, and whether that is sure. why: when there is no answer. at: a place that looks like it (icons.py): one round of questions says whether it is, and only when not the whole screen is looked at."""
     from PIL import Image

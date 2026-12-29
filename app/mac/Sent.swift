@@ -27,8 +27,8 @@ extension Due.Send {
     var pieces: [Part] { (file.map { [Part(file: $0)] } ?? []) + (text.isEmpty ? [] : [Part(words: text)]) }
     /// Only who it goes to.
     var whom: Due.Send { Due.Send(to: to, id: id, group: group == true) }
-    /// The same person or group. By the WeChat ID when both have one.
-    func reaches(_ s: Due.Send) -> Bool { (group == true) == (s.group == true) && (id.isEmpty || s.id.isEmpty || group == true ? letters(to) == letters(s.to) : id.lowercased() == s.id.lowercased()) }
+    /// The same person or group. By the WeChat ID when both have one. A name that is nothing but signs (🥰🥰) has no letters: then it is the signs that count.
+    func reaches(_ s: Due.Send) -> Bool { (group == true) == (s.group == true) && (id.isEmpty || s.id.isEmpty || group == true ? letters(to) == letters(s.to) && (!letters(to).isEmpty || to == s.to) : id.lowercased() == s.id.lowercased()) }
     func same(_ s: Due.Send) -> Bool { let a = pieces, b = s.pieces; return reaches(s) && a.count == b.count && a.allSatisfy { p in b.contains(where: p.same) } }
     /// A step for the box, read back: `chat 小明 xiaoming_1 = 你好 | file /a/b.mp4 | ok`. Nil when it sends nothing.
     init?(step l: String) {

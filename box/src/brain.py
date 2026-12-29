@@ -11,7 +11,7 @@ from form_fields import hide_code, shown
 from model import KNOWN, Answer, Bill, Broken, Maker, Mouth, Shelf, Trouble, lines, listed, near, said
 from net import Net
 from safe import Safe
-from sight import sight
+from sight import sight, true
 from steps import Feed
 from survey import survey
 
@@ -475,13 +475,20 @@ class Brain:
         if steps:
             d = t.split("\n用时")[0]; self.lesson.did.append(d)
             if self.on_job: self.trail.append(d)
-        if "负责人动了鼠标或键盘" in t:
+        if steps and ("负责人动了鼠标或键盘，已交还控制权" in d or d.startswith("有人在用电脑")):
+            if self.away: self.tell("back")
+            else: self.stopped = True
+            return [text(d)]
+        if steps and "负责人动了鼠标或键盘" in d:
             if self.away: self.tell("back"); return [text("用户回来了，停在这里。")]
             self.state("acting", "等待你停止操作"); began = time.monotonic()
             while time.monotonic() - began < 60 and not self.stopped and not self.pending:
                 n = await asyncio.get_running_loop().run_in_executor(None, self.h.now)
                 if not n or time.monotonic() - n["input"] >= 2: break
                 await asyncio.sleep(0.2)
+            else:
+                self.stopped = True
+                return [text(d)]
             # what is written down is how it looked when they began. They may have done it themselves since then: only what is there now counts
             if not self.stopped and not self.pending:
                 now, p = await self.box.call("look", {"picture": picture})
@@ -616,6 +623,13 @@ class Brain:
         m, n = self.shelf.maker, self.shelf.model; began = time.monotonic(); L = []; o = await sight(self.mouth, m, n, self.key(m), what, jpeg, L.append, at)
         for u in L: self.bill.add(u, m, n)
         self.timed(model=n, thing="see", looks=len(L), whole=round(time.monotonic() - began, 2), sure=bool(o.get("sure"))); return o
+
+    async def judge(self, Q, jpeg):
+        """wechat.py asks where its own rules cannot tell: is it so, on this piece of the screen?"""
+        if not self.ready(): return None
+        m, n = self.shelf.maker, self.shelf.model; began = time.monotonic(); L = []; o = await true(self.mouth, m, n, self.key(m), Q, jpeg, L.append)
+        for u in L: self.bill.add(u, m, n)
+        self.timed(model=n, thing="judge", looks=len(L), whole=round(time.monotonic() - began, 2), sure=o); return o
 
     async def surveyed(self, back):
         """The person clicked 「认一下」. Answered as soon as the picture is taken: from then on they may go on working. What comes of it is told later."""

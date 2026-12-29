@@ -35,7 +35,7 @@ def spare(f):
         try: return f(self, *a)
         except Exception as x: print("atlas:", f.__name__, type(x).__name__, x, flush=True); self.walk = None
     return g
-HAND = "负责人动了鼠标或键盘。他可能自己在办这件事：等他停手，看清屏幕现在的样子，已经办成了就不要重做"
+HAND = "负责人动了鼠标或键盘，已交还控制权。本轮停止，不要立即重试。下次先核对屏幕，已经办成的不要重做"
 
 
 def without(pic, box):
@@ -129,6 +129,7 @@ class Steps:
     icons = None; recalled = None  # things without a name that were found before (icons.py); the one just clicked that was known from there
 
     def find(self, what, picture, wait, at=None): return self.ask("point", wait, thing=what, picture=picture)
+    def judge(self, Q, jpeg, wait=12): return None  # is it so, what these questions say of a picture? None: nobody can look
     def eyes(self): return self.helper.here
 
     def front(self): return (self.helper.now() or {}).get("front")
@@ -139,11 +140,44 @@ class Steps:
 
     def stopped(self):
         """The person said stop. While a key is held down the computer repeats it, and to guard() that looks like somebody typing: then only this counts."""
+        if getattr(self.helper, "takeover", 0) > self.t0: raise InUse
         if self.helper.halt > self.t0: raise Halt
+
+    def check_input(self):
+        """Runs inside the USB write loop. Never block for a status request."""
+        self.stopped()
+        if self.controlled and not self.helper.here: raise InUse
+
+    controlled = False
+
+    def claim(self, alone):
+        """Watching streams status only. The Mac lends its pointer separately,
+        on the UI thread, after installing the actual input monitors."""
+        h = self.helper
+        self.controlled = "control" in (h.hello.get("can") or ())
+        if self.controlled: h.watch(True)
+        while not alone():
+            self.stopped()
+            n = h.now()
+            if n and n.get("locked"): return "电脑锁着，没有动。等用户解开"
+            if not (n and n.get("speaking")):
+                if self.controlled:
+                    if not h.here: raise InUse
+                    reply = h.ask("control", 2)
+                    self.stopped()
+                    if reply == "ready": break
+                    if reply != "wait": raise InUse
+                elif not n or n["input"] <= self.hands.mine + 0.4 or time.monotonic() - n["input"] >= 1.5:
+                    break  # older helpers only supply the combined idle clock
+            if time.monotonic() - self.t0 > 40: return "有人在用电脑，等了 40 秒，没有动"
+            time.sleep(0.2)
+        if not self.controlled and not alone(): h.watch(True)
+        self.stopped()
+
 
     def guard(self):
         """Stops when a person took over. Without the helper the box cannot know."""
-        self.stopped(); n = self.helper.now()
+        self.check_input(); n = self.helper.now()
         if n and n["input"] > self.hands.mine + 0.4 and n["input"] > self.began: raise InUse
 
     def hush(self):
@@ -786,7 +820,7 @@ class Steps:
         """The program closes by itself, as from its own menu. It need not be in front and nobody loses the mouse; one that is closed already stays closed."""
         if not self.quits: raise Wrong(f"这台电脑上的小程序还不会直接关程序。看屏幕，「{name}」还开着才写 open {name}，再 key {'cmd+q' if self.mac else 'alt+f4'}；已经关了就不用管")
         r = self.ask("quit", 9, name=name) or {}; s = r.get("state")
-        if self.helper.halt > self.t0: raise Halt
+        self.stopped()
         if s not in ("gone", "quit"): raise Wrong(r.get("error") or f"「{name}」还没退出：可能在问要不要保存，也可能还在收尾，看屏幕")
         self.shut, self.clicked = name, True  # another program comes to the front now
         return "本来就没开着" if s == "gone" else "已经退出"
@@ -802,7 +836,7 @@ class Steps:
             self.guard(); r = self.ask("close", 8, name=name, **{"raise": True}) or {}
             if r.get("state") == "keys": self.clicked = True; self.ready(); self.hands.key("cmd+w" if self.mac else "ctrl+w"); time.sleep(0.3); r = self.ask("close", 8, name=name) or {}
         s = r.get("state"); self.clicked = True  # something else comes to the front now
-        if self.helper.halt > self.t0: raise Halt
+        self.stopped()
         if s not in ("closed", "gone", "quit"): raise Wrong(r.get("error") or f"「{name}」还没关掉：可能在问要不要保存，看屏幕。里面有写过的东西就不要替他选")
         n = norm(name); i = next((i for i in reversed(range(len(self.came))) if self.came[i]["kind"] != "sound" and (t := norm(self.came[i].get("name") or "")) and (t in n or n in t)), None)
         if i is not None:  # no news any more; nor is the sound, if it has gone with it
@@ -870,43 +904,6 @@ class Steps:
         return False
 
     def new(self, before, l): return before.diff(self.pic, (l[1] - 3, l[2] - 2, l[1] + l[3] + 3, l[2] + l[4] + 2)) > 0.04
-
-    def fresh(self, before, what, limit=12):
-        """(x, y) of these words, but only where the picture has changed since: the same words may stand in other windows."""
-        t = time.monotonic(); was = None
-        while time.monotonic() - t < limit:
-            L = [l for l in self.text(True) if re.search(what, l[0].strip())]; at = next(((l[1] + l[3] // 2, l[2] + l[4] // 2) for l in L if self.new(before, l)), None)
-            print(f"  {what} {time.monotonic() - t:.1f}s", [(l[0], l[1], l[2], round(before.diff(self.pic, (l[1] - 3, l[2] - 2, l[1] + l[3] + 3, l[2] + l[4] + 2)), 3)) for l in L], flush=True)
-            if at and was and abs(at[0] - was[0]) < 4 and abs(at[1] - was[1]) < 4: return at  # windows grow when they open: only once it stands still
-            was = at; time.sleep(0.25)
-
-    def pop(self):
-        """Opens the window on the box's own disk, the way a person would. The person there decides in that window. Nothing is confirmed with the enter key
-        before what was typed is seen in the right place: somebody may be in the middle of something. Says how far it came."""
-        if self.os == "mac":
-            if self.shows("鍵盤設定輔助程式|键盘设置助理|KeyboardSetupAssistant", 0.1): self.hands.key("cmd+q"); time.sleep(0.8)  # macOS wonders about every new keyboard
-            finder = lambda: self.look() and any(l[1] < 160 and re.search("^(Finder|訪達|访达)", l[0].strip()) for l in self.eye.lines(self.pic, (0, 0, 400, 34)))
-            if not finder():
-                before = self.look(); self.hands.key("cmd+space")
-                if not self.answered(before, 2, 0.002): return "no search box"
-                time.sleep(0.25); self.hands.type("Finder"); time.sleep(0.8)
-                if not self.shows("^Finder", 1): self.hands.key("esc"); return "Finder not typed"
-                for _ in range(2):  # with a Chinese input method the first enter only settles the word
-                    self.hands.key("enter"); time.sleep(1.2)
-                    if finder(): break
-                else: self.hands.key("esc"); return "Finder not in front"
-            before = self.look(); self.hands.key("cmd+n"); time.sleep(0.6); self.hands.key("cmd+shift+c")  # a window of our own with all disks
-            for name in ("KVM", "KVMBox"):
-                at = self.fresh(before, rf"^{name}(\.app)?$")
-                if not at: return f"{name} not to be seen"
-                before = self.look(); self.hands.click(*at, times=2)
-        else:
-            before = self.look(); self.hands.key("win+r")
-            if not self.answered(before, 2, 0.002): return "no run box"
-            time.sleep(0.3); self.typing("cmd /c for %d in (D E F G H I J K L) do if exist %d:\\KVMBox.exe start %d:\\KVMBox.exe", True); time.sleep(0.3)
-            if not self.shows("KVMBox.exe", 1.5): self.hands.key("esc"); return "command not typed"
-            self.hands.key("enter")
-        return "opened"
 
     def url(self, u):
         if not re.match(r"https?://", u): raise Wrong("网址要以 http:// 或 https:// 开头")
@@ -1076,7 +1073,7 @@ class Steps:
         try: return self.look()
         except NoPicture:
             for _ in range(2):
-                try: self.hands.key("shift"); self.hands.move(self.hands.pos[0] + 2, self.hands.pos[1])
+                try: self.hands.key("shift")
                 except RuntimeError: pass
                 try: self.eye.up(8); return self.look()
                 except NoPicture as x: e = x
@@ -1145,7 +1142,7 @@ class Steps:
         """Line k of the list, None after the last one. One that is still being written is waited for; not for ever, and not when nobody is left who could write it."""
         t = time.monotonic()
         while feed and not feed.wait(k, 0.05) and self.helper.here and time.monotonic() - t < 90:
-            if self.helper.halt > self.t0: raise Halt
+            self.stopped()
         return S[k] if k < len(S) else None
 
     def ahead(self, S, k, feed):
@@ -1169,17 +1166,27 @@ class Steps:
         out, t0 = [], time.monotonic(); self.t0 = t0; S = cleaned(text); self.clicked = self.sent = self.pressed = self.bare = False; self.began = 0; self.E = self.over = []; self.old = self.shut = None; self.done = 0; self.came = []; self.walk = None; self.lately = None; self.pressed_at = 0; self.led = []; self.detour = []; self.touched = ""
         if feed:
             with feed.c: feed.lines[:0] = S; S = feed.lines
-        self.wake(); self.hands.area = self.helper.hello.get("area") or (0, 0, W, H)
-        if S and (self.helper.now() or {}).get("locked"): return "电脑锁着，没有动。等用户解开；不急的事可以用 task 排队（when: away）"
+        self.hands.area = self.helper.hello.get("area") or (0, 0, W, H)
+        def untouched(reason):
+            self.look()  # return a current picture even when the first request was declined
+            return reason
+        if S and (self.helper.now() or {}).get("locked"): return untouched("电脑锁着，没有动。等用户解开；不急的事可以用 task 排队（when: away）")
         if S:
-            self.helper.watch(True)
+            previous_check = getattr(self.hands, "check", None)
             try:
                 if not feed: S = self.tidy(S)
                 alone = lambda: not (feed and not feed.over) and all(re.match(r"(quit|sleep)\b", l) for l in (self.tidy(S) if feed else S))  # needs neither the mouse nor the keyboard: no reason to wait for them
-                while not alone() and (n := self.helper.now()) and (time.monotonic() - n["input"] < 1.5 and n["input"] > self.hands.mine + 0.4 or n.get("speaking")):  # somebody is at it: wait until they stop
-                    if self.helper.halt > t0: return "被叫停，没有动"
-                    if time.monotonic() - t0 > 40: return "有人在用电脑，等了 40 秒，没有动"
-                    time.sleep(0.2)
+                try:
+                    why = self.claim(alone)
+                    if why: return untouched(why)
+                    if not alone():
+                        self.hands.check = self.check_input
+                        self.wake()
+                    else:
+                        self.look()
+                    self.stopped()
+                except InUse: return untouched("没有动：" + HAND)
+                except Halt: return untouched("被叫停，没有动")
                 self.rests = None
                 if at := (self.helper.now() or {}).get("sign"): self.hands.pos = self.rests = tuple(at)  # there the sign lies (Marks.swift), and it is our pointer: the first move begins there, not where we were last, and goes straight to what is to be clicked
                 self.began = float("inf") if alone() else time.monotonic(); k = 0
@@ -1211,8 +1218,16 @@ class Steps:
                     except InUse: self.walk = None; out.append((f"停在「{label}」：" if label else "后面的没做：") + HAND + ("。已经按过发送，先看聊天再说" if self.sent else "")); self.reached = None; break
                     except (Wrong, RuntimeError, ValueError) as x: out.append(f"停在「{label}」：{x}" + ("。已经按过发送，先看聊天再说" if self.sent else "")); break
             finally:
-                self.helper.watch(False)
-                if self.back: self.switch(self.back); self.back = None
+                try:
+                    if self.back: self.switch(self.back)
+                except (Halt, InUse): pass  # never type a cleanup shortcut over the person
+                finally:
+                    self.back = None
+                    self.hands.check = previous_check
+                    self.controlled = False
+                    self.helper.watch(False)
+        else:
+            self.look()  # a read-only look must never wiggle the mouse or press Shift
         self.settle(0.12, 1.5); E = self.tree()
         if self.walk and self.lately and self.mapped() and self.atlas.sure(self.walk, self.kind()) and self.atlas.came(self.walk, self.lately[1]) is False and self.there_yet(max(0.6, 2 * self.atlas.took(self.walk))): self.settle(0.12, 0.8); E = self.tree()  # still on its way: what is told now should be how it looks afterwards
         T = [] if E else self.text(); f = self.front(); self.mapped_out(out); self.reached = f or self.reached; rows = self.page(E); self.shown, self.told = self.shown if f in SECRET else self.title, time.monotonic()
@@ -1223,6 +1238,6 @@ class Steps:
             rows.append(f"[textfield] 输入框{full}@{d[0]},{d[1]}")
         if self.pressed and self.helper.here: self.helper.send({"seen": "  ".join(rows)[:8000], "window": self.window()})  # in which chat that was
         new = self.news() if S and f not in SECRET and not abroad(f) else ""
-        where = f"前面是 {f}，窗口 {self.window()}" if f else "电脑上没有小程序：只靠看，不知道有没有人在用。盒子的 U 盘里有，请负责人打开 KVMBox 点「同意并安装」"
+        where = f"前面是 {f}，窗口 {self.window()}" if f else "电脑上没有小程序：只靠看，不知道有没有人在用。请负责人打开名叫「KVM」的 U 盘，双击 KVMBox，点「同意并安装」"
         if f and self.helper.hello.get("ax") is False: where += "。小程序还看不到按钮的名字：请负责人在系统设置「隐私与安全性」里打开 KVMBox 的开关（「辅助功能」，新系统叫「装置控制和资料取用」）"
         return "\n".join(out) + f"\n用时 {time.monotonic() - t0:.1f}s，{where}{new}\n" + "  ".join(rows)
