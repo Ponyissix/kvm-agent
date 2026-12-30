@@ -1,9 +1,11 @@
-"""A list of steps goes in, the box's mouse and keyboard do them in one go, the text on the screen comes back. No model in here that thinks.
+"""A list of steps goes in, the box's mouse and keyboard do them in one go, the text on the screen comes back. Recoverable failures can request a scoped visual review.
 Places come from the text on the picture; when the little program runs on the computer (helper), also from the names of its controls."""
 import base64, contextlib, functools, io, json, os, re, threading, time
 from eye import ALL, H, W, NoPicture
 from form_fields import PRIVATE as HIDE, blocked, shown
 from hands import MOD
+from recovery import recover_target
+import review_frame
 HERE = os.path.dirname(os.path.abspath(__file__)); CONF = os.path.join(HERE, "conf.json")
 ACTS = {"button", "link", "checkbox", "combobox", "menubutton", "menuitem", "option", "radiobutton", "slider", "switch", "tab", "textfield", "treeitem", "cell", "incrementor", "listitem", "dockitem"}
 RISKY = "发送|發送|傳送|传送|送出|send|删除|刪除|delete|付款|支付|付费|付費|pay|购买|購買|buy|购物车|購物車|領券|领券|下单|下單|提交|submit|发布|發布|發佈|发表|發表|publish|post|转账|轉帳|轉賬|清空|抹掉|erase|格式化|登出|退出登录|退出登錄"
@@ -44,7 +46,12 @@ def without(pic, box):
 
 
 class Wrong(Exception): pass
-class InUse(Exception): pass
+class Unconfirmed(Wrong): pass  # requested UI state was not observed
+class Missing(Wrong): pass  # only a failed read, never a permission or identity failure
+class InUse(Exception):
+    """Only an explicit, identified takeover is a user action."""
+    def __init__(self, reason=None):
+        super().__init__(HAND if reason is None else f"控制已暂停：{reason}。本轮停止。下次先核对屏幕，已经办成的不要重做")
 class Halt(Exception): pass
 class Moved(Exception): pass  # it stands somewhere else by now
 
@@ -141,12 +148,13 @@ class Steps:
     def stopped(self):
         """The person said stop. While a key is held down the computer repeats it, and to guard() that looks like somebody typing: then only this counts."""
         if getattr(self.helper, "takeover", 0) > self.t0: raise InUse
+        if getattr(self.helper, "unknown_input", 0) > self.t0: raise InUse("输入来源未确认（设备）")
         if self.helper.halt > self.t0: raise Halt
 
     def check_input(self):
         """Runs inside the USB write loop. Never block for a status request."""
         self.stopped()
-        if self.controlled and not self.helper.here: raise InUse
+        if self.controlled and not self.helper.here: raise InUse("助手连接中断")
 
     controlled = False
 
@@ -154,7 +162,7 @@ class Steps:
         """Watching streams status only. The Mac lends its pointer separately,
         on the UI thread, after installing the actual input monitors."""
         h = self.helper
-        self.controlled = "control" in (h.hello.get("can") or ())
+        self.controlled = getattr(h, "control_required", False) or "control" in (h.hello.get("can") or ())
         if self.controlled: h.watch(True)
         while not alone():
             self.stopped()
@@ -162,14 +170,18 @@ class Steps:
             if n and n.get("locked"): return "电脑锁着，没有动。等用户解开"
             if not (n and n.get("speaking")):
                 if self.controlled:
-                    if not h.here: raise InUse
+                    self.check_input()
                     reply = h.ask("control", 2)
-                    self.stopped()
+                    self.check_input()
                     if reply == "ready": break
-                    if reply != "wait": raise InUse
+                    if reply == "cooldown": raise InUse("上次接管后的等待时间未满")
+                    if reply == "interrupted": raise InUse("控制请求被中断")
+                    if reply == "off": raise InUse("助手未就绪")
+                    if reply is None: raise InUse("申请控制权超时")
+                    if reply != "wait": raise InUse("未识别的控制响应")
                 elif not n or n["input"] <= self.hands.mine + 0.4 or time.monotonic() - n["input"] >= 1.5:
                     break  # older helpers only supply the combined idle clock
-            if time.monotonic() - self.t0 > 40: return "有人在用电脑，等了 40 秒，没有动"
+            if time.monotonic() - self.t0 > 40: return "控制已暂停：等了 40 秒仍未空闲，没有动"
             time.sleep(0.2)
         if not self.controlled and not alone(): h.watch(True)
         self.stopped()
@@ -178,7 +190,13 @@ class Steps:
     def guard(self):
         """Stops when a person took over. Without the helper the box cannot know."""
         self.check_input(); n = self.helper.now()
-        if n and n["input"] > self.hands.mine + 0.4 and n["input"] > self.began: raise InUse
+        # A blocking status request may have raced a takeover. An attribution
+        # applies only to this sample, never to the next report or a legacy Mac.
+        self.check_input()
+        if self.controlled and n and n.get("ownInput") is True: return
+        if n and n["input"] > self.hands.mine + 0.4 and n["input"] > self.began:
+            self.back = None  # no input method shortcut after an ambiguous handoff
+            raise InUse("输入来源未确认（输入时间异常）")
 
     def hush(self):
         """The person has begun to say something to KVMBox: nothing new is begun until they have finished. It says so about once a second; when that stops, we go on."""
@@ -352,7 +370,7 @@ class Steps:
         for u, v in ((0.25, 0.5), (0.75, 0.5), (0.5, 0.25), (0.5, 0.75), (0.1, 0.5), (0.9, 0.5)):
             x, y = round(e["x"] + e["w"] * u), round(e["y"] + e["h"] * v)
             if x0 <= x < x1 and y0 <= y < y1 and not self.above(x, y): return (x, y, *p[2:])
-        raise Wrong(f"「{e['name'] or e['value']}」在 {p[0]},{p[1]}，被浮在上面的「{n}」挡住了，没有点。先把「{n}」关掉或拖开")
+        raise Unconfirmed(f"「{e['name'] or e['value']}」在 {p[0]},{p[1]}，被浮在上面的「{n}」挡住了，没有点。先把「{n}」关掉或拖开")
 
     def settle(self, quiet=0.2, limit=1.5):
         t0 = ok = time.monotonic(); a = self.look()
@@ -470,7 +488,7 @@ class Steps:
                 top = [r[0] for r in C.rows()[:1]] == [R[0][0]]
             while not high and abs(gone) > 40 and (px := page("up" if gone > 0 else "down", min(abs(gone), C.page))): gone -= px if gone > 0 else -px
         finally: self.spot = None; self.proven = False
-        raise Wrong(f"屏幕上没有「{want}」，聊天列表也滚着找过了（看了 {n} 屏{'，上面到顶了' if top else ''}{'，下面到底了' if low else '，再往下的没看'}），没有叫这个名字的。是聊天就用 chat 按微信号或群名找")
+        raise Missing(f"屏幕上没有「{want}」，聊天列表也滚着找过了（看了 {n} 屏{'，上面到顶了' if top else ''}{'，下面到底了' if low else '，再往下的没看'}），没有叫这个名字的。是聊天就用 chat 按微信号或群名找")
 
     def writing(self, want, o, limit=0):
         """desk, when that is what is meant. limit: the chat may only be coming up."""
@@ -566,6 +584,96 @@ class Steps:
             if bad: raise Wrong(f"那里是「{n}」，会发出去、删掉或花钱：先问负责人，再加 | ok")
         return x, y, want, False
 
+    # The model chooses from a bounded set. It cannot write a command, pass
+    # an approval, change a recipient, supply content or replay the batch.
+    diagnose = None
+    reviewed = False
+    review_budget = 0
+    review_note = ""
+    review_disabled = False
+
+    def begin_review(self):
+        self.review_disabled = False
+        self.review_budget = 3
+        self.reviewed = False
+        self.review_note = ""
+
+    def _review(self, phase, choices):
+        if (self.review_disabled or not self.diagnose or self.reviewed or not self.review_budget or self.sent
+                or getattr(self,"pressed",False) or not self.helper.here):
+            return None,None
+        self.ready()
+        state = review_frame.surface(self.helper)
+        if not state or abroad(state[0]) or state[0] in SECRET: return None,None
+        private = state[0].lower() in CHAT
+        self.reviewed = True
+        self.review_budget -= 1
+        try:
+            pic = self.look()
+            rows = self.eye.lines(pic,state[1])
+            if any(review_frame.SECRET.search(t) or re.search(GUARDED,t,re.I) for t,*_ in rows):
+                return None,None
+            covers = [tuple(map(int,box)) for w in self.over for box in self.covers(w)]
+            view = review_frame.View(state,pic,rows,self.E,private,phase=="navigate",covers)
+            if not view.regions:
+                choices = tuple(c for c in choices if c!="visual")
+            self.ready()
+            if state!=review_frame.surface(self.helper): raise Wrong("窗口已变，停止纠错")
+            picture = view.controls() if "visual" in choices else view.diagram
+            choice = self.diagnose(phase,choices,picture)
+        except (Halt,InUse,Wrong): raise
+        except Exception:
+            self.guard()
+            return None,None
+        self.ready()
+        if state!=review_frame.surface(self.helper): raise Wrong("视觉复核期间窗口已变，停止纠错")
+        if not isinstance(choice,str) or choice not in choices: return None,None
+        self.review_note = {
+            "visual":"文字未命中，改用图形定位", "refresh":"可能仍在加载，重新读取",
+            "alternate":"当前入口未命中，换一个入口", "inspect":"对局部候选逐字复核",
+            "replan":"界面不符，需重新规划", "stop":"无法安全继续"
+        }[choice]
+        return choice,view
+
+    def review_failure(self, phase, choices):
+        return self._review(phase,choices)[0]
+
+    def resolve(self, want, o, *args, **kw):
+        """Catch only a genuine locator miss, never an ambiguous hit, refusal
+        or action error. No change to the original scope or explicit options."""
+        try:
+            return self.pick(want,o,*args,**kw)
+        except Missing:
+            if (not self.diagnose or set(o)-{"which"} or o.get("which",1)!=1 or self.led
+                    or self.detour or writes(want) or not tame(want) or len(want)>80
+                    or review_frame.SECRET.search(want)
+                    or re.search(r"wxid_|@|://|\d{4}|[=\n]|token|secret",want,re.I)):
+                raise
+            # In a messenger a bare string may be a person or message.
+            if (self.front() or "").lower() in CHAT and not BESIDE.search(want):
+                self.review_failure("locate",("replan","stop"))
+                raise
+            choice,view = self._review("locate",("visual","refresh","replan","stop"))
+            if choice=="refresh":
+                self.settle(.25,1.2)
+                self.ready()
+                if review_frame.surface(self.helper)!=view.state: raise Wrong("窗口已变，未继续")
+                return self.pick(want,o,limit=.6,way=False)
+            if choice!="visual": raise
+            try: p = view.position(self,want)
+            except (Halt,InUse,Wrong): raise
+            except Exception:
+                self.guard()
+                p = None
+            if not p: raise Wrong("图形位置未通过复核，没有点")
+            result = self.may(want,o,*p,False)
+            self.ready()
+            if (view.state!=review_frame.surface(self.helper) or self.above(*p)
+                    or view.pic.diff(self.look(),(p[0]-20,p[1]-20,p[0]+20,p[1]+20),32,step=1)>.04):
+                raise Wrong("复核后目标已变，没有点")
+            self.review_note += "并复核"
+            return result
+
     def pick(self, want, o, limit=15, quick=False, last=None, calm=0, way=True, along=False):
         if o.get("see"):  # it has a name after all: that is surer and five times as quick as looking at the picture
             if not self.writing(want, o, 1):
@@ -582,7 +690,7 @@ class Steps:
                 if P and P[0][3]:  # it is there, but out of view: roll to it, in the column it stands in
                     x, y = P[0][:2]; x0, y0, x1, y1 = self.window(); mx, my = (x0 + x1) // 2, (y0 + y1) // 2; across = not x0 <= x < x1 and y0 <= y < y1
                     way = ("left" if x < mx else "right") if across else "up" if y < my else "down"; far = {"px": min(max(120, abs(x - mx) if across else abs(y - my)), 2 * ((x1 - x0) if across else (y1 - y0)))}
-                    if turns >= 14 or not (self.roll(way, (mx, y) if across else (x, my) if x0 <= x < x1 else None, **far) or self.roll(way, **far)): raise Wrong(f"「{want}」在页面里，但滚不到")
+                    if turns >= 14 or not (self.roll(way, (mx, y) if across else (x, my) if x0 <= x < x1 else None, **far) or self.roll(way, **far)): raise Unconfirmed(f"「{want}」在页面里，但滚不到")
                     turns += 1; continue
             if not P: P = [d] if (d := self.writing(want, o)) else self.where(want, o, self.text(o.get("all")))
             if P and o.get("near"): P = sorted(P, key=dist)[:1]
@@ -605,10 +713,14 @@ class Steps:
                 elif time.monotonic() - still > calm: dead = True; break
             time.sleep(0.1)
         if not P and not self.E and self.uncover(): P = self.where(want, o, self.text(o.get("all")))
+        if not P and not self.away and not writes(want) and tame(want) and not self.over:
+            self.asks()
+            P = recover_target(self, want, o, norm)
+            if P: self.corrected = True
         if not P and along and (p := self.along(want, o)): return p
-        if not P and dead: self.asks(); raise Wrong(f"没等到「{want}」：画面已经 {calm} 秒一点没动，没有再等。看清屏幕上实际写的是什么；确定它晚点才会出来，就写 wait {want} | 30")
-        if not P and writes(want) and (self.front() or "").lower() in WECHAT: self.asks(); raise Wrong("微信里没认出输入框：可能被别的窗口挡住了，或者打开的不是聊天。没有点")
-        if not P: self.asks(); raise Wrong(f"屏幕上没有「{want}」" + (f"（先按了{''.join(f'「{d}」' for d in self.detour)}去找，也没有）" if self.detour else "") + ("。它要是没有名字的图标，写 click 它的样子和在哪一块 | see" if quick else "") + ("。这个软件不报按钮的名字，没露出来的要先写 down 滚过去" if quick and not self.E and self.helper.here else ""))
+        if not P and dead: self.asks(); raise Missing(f"没等到「{want}」：画面已经 {calm} 秒一点没动，没有再等。看清屏幕上实际写的是什么；确定它晚点才会出来，就写 wait {want} | 30")
+        if not P and writes(want) and (self.front() or "").lower() in WECHAT: self.asks(); raise Unconfirmed("微信里没认出输入框：可能被别的窗口挡住了，或者打开的不是聊天。没有点")
+        if not P: self.asks(); raise Missing(f"屏幕上没有「{want}」" + (f"（先按了{''.join(f'「{d}」' for d in self.detour)}去找，也没有）" if self.detour else "") + ("。它要是没有名字的图标，写 click 它的样子和在哪一块 | see" if quick else "") + ("。这个软件不报按钮的名字，没露出来的要先写 down 滚过去" if quick and not self.E and self.helper.here else ""))
         P.sort(key=lambda p: (round(p[1] / 12), p[0])); n = o.get("which")
         if n is None and len(P) > 1: raise Wrong(f"「{want}」有 {len(P)} 处：" + "；".join(f"{p[2][:24]} {p[0]},{p[1]}" for p in P[:8]) + "。加 | last、| 2 或 | near x,y")
         if n and n > len(P): raise Wrong(f"「{want}」只有 {len(P)} 处")
@@ -736,6 +848,18 @@ class Steps:
             more = not (turn or seen or what is None or any(o.get(k) for k in ("ok", "right", "double", "hold", "mods")) or danger(what) or re.search(ONCE, what, re.I) or len(p) > 4 and p[4]["role"] in ("checkbox", "switch"))
             if own in dead or self.stirred(before, 1.4 if more else 1, dead): r = "（第一下没反应，又点了一下）" if turn else ""; break  # in the middle of a video nobody can tell
             r = "（点了两下，画面都没变）" if turn else "（点了一下，画面没看出变化，没有再点）" if seen else "（点了，画面没变）"
+            # A silent click might already have taken effect. Inspect before
+            # any repeat and force a fresh plan if the effect is still unknown.
+            if not turn and self.diagnose and what and tame(what) and not o and not self.off and not self.review_disabled:
+                if not self.reviewed:
+                    choice = self.review_failure("effect",("refresh","replan","stop"))
+                    if choice=="refresh" and self.stirred(before,1.5,dead):
+                        self.ready()
+                        r = "（稍后画面有变化）"
+                        break
+                if self.reviewed or not self.review_budget:
+                    self.walk = self.recalled = None
+                    raise Wrong("视觉复核未确认点击效果，已按过一次，不要再点，换其他入口核对")
             if not more: break
             self.ready(); self.hands.move(p[0] + 2, p[1] + 1); self.hands.move(p[0], p[1])
             if self.stirred(before, 0.12, dead): r = ""; break  # it was only slow: the second one would go to what has just come
@@ -778,7 +902,7 @@ class Steps:
             self.hands.key("cmd+v" if self.mac else "ctrl+v")
         elif text.isascii(): self.typing(text)
         else: raise Wrong("电脑上没有小程序，盒子只能打英文、数字和符号，打不了中文")
-        if not self.answered(before, 1.5, 0.00004): raise Wrong("字没有进去")
+        if not self.answered(before, 1.5, 0.00004): raise Unconfirmed("未确认文字是否已输入，先核对内容，禁止重复粘贴")
 
     def stands(self, text, desk=False):
         """Is what was typed really there? desk: in the input box of the chat, not somewhere in the window, where the same words may have been said before."""
@@ -793,13 +917,15 @@ class Steps:
             if (over or not self.E) and any(w[:8] in norm(l[0]) for l in self.text()): return " 字对"
             time.sleep(0.05)
         if over: raise Wrong("字已经粘贴过去，但在那边的画面上没看到，也可能粘成了那台电脑剪贴板里原来的东西。看清楚再接着做，先不要发送")
+        if self.diagnose and not self.off and not self.review_disabled and self.review_budget:
+            raise Unconfirmed("未核实输入结果，暂停后续动作，先读回核对，禁止重复输入")
         return " （没核对到打进去的字）"
 
     def launch(self, name):
         self.guard(); self.clicked = False; r = self.ask("open", 45, name=name); self.bare = bool(r and r.get("bare")); self.guard()
         if r and r.get("search"): name = r["search"]  # it is there under this name; Windows lets only the start menu bring it to the front
         elif r is not None:
-            if not r.get("front"): raise Wrong(r.get("error") or f"「{name}」没有打开")
+            if not r.get("front"): raise Unconfirmed(r.get("error") or f"「{name}」没有打开")
             self.reached = None; self.reached = r["front"]; self.shown = ""; return  # the title it was told belongs to the program we have left
         self.need_os(); self.reached = None
         if not name.isascii() and not self.helper.here: raise Wrong("电脑上没有小程序，程序名只能用英文，比如 WeChat")
@@ -810,7 +936,7 @@ class Steps:
         elif self.ask("clip", text=name): self.hands.key("ctrl+v")
         else: raise Wrong("名字没有打进搜索框")
         time.sleep(0.7); before = self.look(); self.hands.key("enter")
-        if not self.answered(before, 6, 0.01): raise Wrong(f"「{name}」没有打开")
+        if not self.answered(before, 6, 0.01): raise Unconfirmed(f"「{name}」没有打开")
         if r: time.sleep(0.5); self.reached = self.front()
 
     @property
@@ -918,6 +1044,8 @@ class Steps:
         self.settle(0.3, 3)
 
     # ---- one line ----
+    corrected = False
+
     def step(self, line):
         a, *opt = [p.strip() for p in line.split(" | ")]; verb, _, rest = a.partition(" "); rest = rest.strip(); o = {}
         for p in opt:
@@ -1008,7 +1136,7 @@ class Steps:
         via = lambda: f"（先按了{''.join(f'「{d}」' for d in self.detour)}才看到它）" if self.detour else ""
         if verb == "click":
             for k in range(4):
-                p = self.free(self.pick(rest, o, quick=True, along=True)); x, y = p[:2]
+                p = self.free(self.resolve(rest, o, quick=True, along=True)); x, y = p[:2]
                 try: return f"{x},{y}{via()}" + self.button(p, o, rest, None if k == 3 or self.E or not 100 <= x - self.window()[0] <= 320 or (self.front() or "").lower() not in WECHAT else (self.pic, (x - 110, y - 18, x + 150, y + 24)))
                 except Moved: pass
         if verb == "at": self.assure(); r = self.button((x, y), {**o, "called": n if len(n) <= 24 else ""}); self.spot, self.proven = (x, y, self.front()), False; return r
@@ -1027,15 +1155,21 @@ class Steps:
         if verb == "key":
             for _ in range(int(o.get("n", 1))): self.press(rest, o.get("hold", 0)); time.sleep(0.08)
             self.clicked = True; time.sleep(0.1); return kept(o)
-        if verb == "wait": self.pick(rest, {"which": 1, **o}, 15, calm=5); return ""
+        if verb == "wait": self.resolve(rest, {"which": 1, **o}, 15, calm=5); return ""
         if verb == "gone":
             t = time.monotonic()
             while [p for p in self.named(rest, o) if not p[3]] if self.tree() else self.where(rest, o, self.text(o.get("all"))):
                 self.guard()
-                if time.monotonic() - t > o.get("n", 15): raise Wrong(f"「{rest}」还在")
+                if time.monotonic() - t > o.get("n", 15):
+                    if not HIDE.search(rest) and self.review_failure("effect",("refresh","replan","stop"))=="refresh":
+                        self.settle(.25,1.2)
+                        self.ready()
+                        if not (self.named(rest,o) if self.tree() else self.where(rest,o,self.text(o.get("all")))):
+                            return ""
+                    raise Wrong(f"「{rest}」还在")
                 time.sleep(0.1)
             return ""
-        if verb == "find": p = self.pick(rest, {"which": 1, **o}, 1, along=True); return f"{p[0]},{p[1]}"
+        if verb == "find": p = self.resolve(rest, {"which": 1, **o}, 1, along=True); return f"{p[0]},{p[1]}"
         if verb in ROLL:
             at = o.get("near"); v = re.fullmatch(r"(\d+)[ ,，]+(\d+)", rest)
             if v: at = int(v[1]), int(v[2])
@@ -1152,17 +1286,33 @@ class Steps:
         while (n := self.next(S, j, feed)) and re.match(r"(sleep|wait)\b", n): j += 1
         R = self.tidy(S[k:j + 1]); return (R[0], j + 1 - k) if len(R) == 1 and n else (l, 1)
 
+    def attempt(self, line):
+        """Report a verified mismatch to the planner with a scoped visual
+        diagnosis. Only resolve() can turn a miss into a position. A write,
+        a click or an application launch is never replayed here."""
+        if needs_yes(line): return self.sends(line)
+        try:
+            return self.step(line)
+        except (Unconfirmed, Missing):
+            if (not self.reviewed and not HIDE.search(line) and " | " not in line
+                    and not line.startswith("chat ") and self.diagnose):
+                self.review_failure("effect",("replan","stop"))
+            raise
+
     def sends(self, l):
         """A step that may leave the house. Every one of them comes through here, whoever wanted it: an agent, the assistant, the list of what waits. So here it is told to the computer, which keeps the book of
         what has gone out (Sent.swift): what is in it is not done a second time. Not sure: the button was pressed, and what came of it was not seen."""
+        self.review_disabled = True  # approval and externally visible actions are never recovery probes
         was, self.sent, fine = self.sent, False, False; f = self.front() or ""
         try: r = self.step(l); fine = True; return r
         finally:
             chat = l.startswith("chat ")
             if self.helper.here and (fine or self.sent): self.helper.send({"went": shown(l), "sure": fine, "front": f}); self.pressed |= not chat
             self.sent |= was
+            self.review_disabled = False
 
     def do(self, text, feed=None):
+        self.begin_review()
         out, t0 = [], time.monotonic(); self.t0 = t0; S = cleaned(text); self.clicked = self.sent = self.pressed = self.bare = False; self.began = 0; self.E = self.over = []; self.old = self.shut = None; self.done = 0; self.came = []; self.walk = None; self.lately = None; self.pressed_at = 0; self.led = []; self.detour = []; self.touched = ""
         if feed:
             with feed.c: feed.lines[:0] = S; S = feed.lines
@@ -1185,7 +1335,7 @@ class Steps:
                     else:
                         self.look()
                     self.stopped()
-                except InUse: return untouched("没有动：" + HAND)
+                except InUse as x: return untouched("没有动：" + str(x))
                 except Halt: return untouched("被叫停，没有动")
                 self.rests = None
                 if at := (self.helper.now() or {}).get("sign"): self.hands.pos = self.rests = tuple(at)  # there the sign lies (Marks.swift), and it is our pointer: the first move begins there, not where we were last, and goes straight to what is to be clicked
@@ -1195,11 +1345,13 @@ class Steps:
                     if t0 - self.told > 3: self.came += self.things()  # what came up by itself since the last list, a window that was slow
                     S, why = self.still(S)
                 except Halt: S, why = [], "被叫停，没有动"
-                except InUse: S, why = [], "没有动：" + HAND; self.reached = None
+                except InUse as x: S, why = [], "没有动：" + str(x); self.reached = None
                 if why: out.append(why)
                 while S:
                     label = ""
                     try:
+                        self.reviewed = False
+                        self.review_note = ""
                         if not self.next(S, self.done, feed): break
                         k = self.done; l, many = self.ahead(S, k, feed); label = shown(l); self.hush(); t = time.monotonic()
                         if self.helper.here: self.helper.send({"doing": label})
@@ -1213,10 +1365,17 @@ class Steps:
                             if seeing: self.launch(self.reached)  # a slow one may have come by now
                             if seeing and self.bare: raise Wrong("刚打开的程序在最前面，但没看到它的窗口，屏幕上的是别的程序，所以没有动。看一下屏幕；要新开窗口多半是 key cmd+n")
                             if not l.startswith(("sleep", "look")): self.bare = False
-                        r = self.sends(l) if needs_yes(l) else self.step(l); self.done += many; out.append(f"{k + 1}. {label} ✓ {time.monotonic() - t:.1f}s {r or ''}".rstrip())
+                        self.corrected = False
+                        r = self.attempt(l); self.done += many
+                        if self.review_note: r = (r or "") + f"（视觉纠错：{self.review_note}）"
+                        if self.corrected: r = (r or "") + "（重新定位，已放大复核）"
+                        out.append(f"{k + 1}. {label} ✓ {time.monotonic() - t:.1f}s {r or ''}".rstrip())
                     except Halt: self.walk = None; out.append((f"停在「{label}」：" if label else "后面的没做：") + "被叫停" + ("。已经按过发送，先看聊天再说" if self.sent else "")); break
-                    except InUse: self.walk = None; out.append((f"停在「{label}」：" if label else "后面的没做：") + HAND + ("。已经按过发送，先看聊天再说" if self.sent else "")); self.reached = None; break
-                    except (Wrong, RuntimeError, ValueError) as x: out.append(f"停在「{label}」：{x}" + ("。已经按过发送，先看聊天再说" if self.sent else "")); break
+                    except InUse as x: self.walk = None; out.append((f"停在「{label}」：" if label else "后面的没做：") + str(x) + ("。已经按过发送，先看聊天再说" if self.sent else "")); self.reached = None; break
+                    except (Wrong, RuntimeError, ValueError) as x:
+                        note = f"（视觉诊断：{self.review_note}）" if self.review_note else ""
+                        out.append(f"停在「{label}」：{x}{note}" + ("。已经按过发送，先看聊天再说" if self.sent else ""))
+                        break
             finally:
                 try:
                     if self.back: self.switch(self.back)

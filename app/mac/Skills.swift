@@ -15,7 +15,7 @@ struct Lesson {
     var worked: [String] { lines.compactMap { l in l.range(of: "^\\d+\\. .* ✓ [\\d.]+s", options: .regularExpression).map { r in l[r].replacingOccurrences(of: "^\\d+\\. | ✓ [\\d.]+s$", with: "", options: .regularExpression) } } }
     /// The steps where it got stuck. A person who took the mouse is not the fault of the way.
     var stuck: [String] { lines.filter { $0.hasPrefix("停在「") && $0.range(of: Lesson.person, options: .regularExpression) == nil }.map { l in let a = l.dropFirst(3); return String(a[..<(a.range(of: "」：")?.lowerBound ?? a.endIndex)]) } }
-    static let person = "负责人动了|负责人自己|被叫停|有人在用电脑"
+    static let person = "负责人动了|负责人自己|被叫停|有人在用电脑|控制已暂停："
     static func failed(_ end: String) -> Bool { end.range(of: "没做成|没能|没找到|找不到|没成功|做不到|做不了|卡在|失败", options: .regularExpression) != nil }
     /// Says nothing about the way: the person stopped it or said no, or the model did not answer.
     var open: Bool { stopped || refused || end.isEmpty || did.last?.range(of: Lesson.person, options: .regularExpression) != nil }

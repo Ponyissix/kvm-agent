@@ -54,7 +54,8 @@ func front() -> NSRunningApplication? { NSWorkspace.shared.frontmostApplication 
 var micAt = 0.0, mic = false, filming = false
 func now() -> J {
     let t = uptime(); if t - micAt > 1 { let on = micInUse(); (mic, filming) = hears(on, on ? listeners() : []); micAt = t }
-    let f = Fit(); var r: J = ["front": front()?.localizedName ?? "", "speaking": mic && !ours, "idle": idle(), "locked": locked(), "t": t]
+    let f = Fit(), sampled = uptime(), quiet = idle()
+    var r: J = ["front": front()?.localizedName ?? "", "speaking": mic && !ours, "idle": quiet, "locked": locked(), "t": sampled]
     if let w = windows().first(where: { $0.2 == 0 && $0.1.width >= 100 && $0.1.height >= 100 }) { r["win"] = f.box(w.1) }
     return r
 }
@@ -266,6 +267,27 @@ func open(_ name: String) -> J {
 /// Keeps what was on the clipboard (in memory only) and puts it back afterwards. If somebody copied something meanwhile, that stays.
 final class Clip {
     var pb = NSPasteboard.general, saved: [[(NSPasteboard.PasteboardType, Data)]]?; var mine = -1
+    // Never return clipboard contents. Compare only the fresh copy made by
+    // this command, on this Mac. A later copy by the user must not be replaced.
+    private var draftSince: Double?
+    func beginDraft() -> Bool {
+        draftSince = nil
+        guard put("") else { return false }
+        draftSince = uptime()
+        return true
+    }
+    func matchDraft(_ expected: String) -> Bool {
+        guard let t = draftSince else { return false }
+        draftSince = nil
+        let count = pb.changeCount
+        guard uptime() - t <= 4, mine >= 0, count != mine, !expected.isEmpty,
+              let items = pb.pasteboardItems, items.count == 1,
+              !items[0].types.contains(.fileURL), !items[0].types.contains(.png), !items[0].types.contains(.tiff),
+              let actual = items[0].string(forType:.string), pb.changeCount == count else { return false }
+        let exact = actual.utf8.elementsEqual(expected.utf8)
+        if exact || count == mine + 1 { mine = count; back() }
+        return exact
+    }
     func put(_ text: String) -> Bool {
         if pb.changeCount != mine { saved = (pb.pasteboardItems ?? []).map { i in i.types.compactMap { t in i.data(forType: t).map { (t, $0) } } } }
         pb.clearContents(); let ok = pb.setString(text, forType: .string); mine = pb.changeCount; return ok
@@ -273,6 +295,7 @@ final class Clip {
     /// A file, as if it had been copied in the Finder.
     func put(file: String) -> Bool { guard Due.File(file) != nil, put("") else { return false }; pb.clearContents(); let ok = pb.writeObjects([NSURL(fileURLWithPath: file)]); mine = pb.changeCount; return ok }
     func back() {
+        draftSince = nil
         guard let s = saved, mine >= 0 else { return }; defer { saved = nil; mine = -1 }
         guard pb.changeCount == mine else { return }; pb.clearContents()
         let L = s.map { ts -> NSPasteboardItem in let n = NSPasteboardItem(); for (t, d) in ts { n.setData(d, forType: t) }; return n }; if !L.isEmpty { pb.writeObjects(L) }

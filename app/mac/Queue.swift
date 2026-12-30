@@ -100,6 +100,22 @@ final class News {
     private func lame(_ id: Int) -> Bool { self[id].map { $0.state == .failed && !$0.result.hasPrefix(Self.held) && !$0.result.hasPrefix(Self.off) } ?? false }
 
     // ---- what has gone out, by whatever way ----
+    /// For a lagging private-chat index only. The latest actual delivery
+    /// must have both its own successful box receipt and a matching ledger entry.
+    func confirmed(_ account: String, _ name: String, now: Date = Date()) -> String? {
+        guard !account.isEmpty, !name.isEmpty,
+              let last = sent.last(where: { $0.to.id == account && $0.to.group != true }),
+              last.sure, last.to.to == name, last.what.long, last.what.words != nil,
+              (0...900).contains(now.timeIntervalSince(last.at)),
+              !sent.contains(where: { ($0.to.id != account || $0.to.group == true) && $0.what.same(last.what) }) else { return nil }
+        for item in items.reversed() where item.state == .done {
+            guard let send = item.send, send.id == account, send.to == name, send.group != true,
+                  send.file == nil, let end = item.ended, abs(end.timeIntervalSince(last.at)) < 30,
+                  item.result == "已发送：" + send.what, last.what.same(Part(words:send.text)) else { continue }
+            return send.text
+        }
+        return nil
+    }
     /// All of this has gone to them since then: when, by whom, and whether it was seen to. Nil: not, or not all of it.
     func out(_ s: Due.Send, since: Date) -> Gone? {
         var L: [Gone] = []; for p in s.pieces { let G = sent.filter { $0.at >= since && $0.to.reaches(s) && p.same($0.what) }; guard let g = G.last(where: \.sure) ?? G.last else { return nil }; L.append(g) }
@@ -131,7 +147,7 @@ final class News {
     /// Why this cannot go out as one message.
     static func unfit(_ s: Due.Send) -> String? {
         if s.to.isEmpty || s.text.isEmpty && s.file == nil && s.lost == nil { return "send 里要有 to（微信里的名字或群名），还要有 text（原文）或 file（文件）" }; if let l = s.lost { return "电脑上没有这个文件：\(l)。file 要写完整路径，只能是单个文件，不能是文件夹" }
-        if s.group != true, s.id.range(of: "^[A-Za-z][A-Za-z0-9_-]{5,19}$", options: .regularExpression) == nil { return "send 里的 id 要填对方的微信号，先查清楚，不要猜。发到群就填 group: true，不用填 id" }
+        if s.group != true, s.id.range(of: "^[A-Za-z][A-Za-z0-9_-]{5,19}$", options: .regularExpression) == nil { return "send 里的 id 要填查证过的微信号或原始 wxid_ 标识，不能用昵称代替。发到群就填 group: true，不用填 id" }
         if (s.to + s.text + (s.file?.path ?? "")).contains(where: \.isNewline) { return "to 和 text 都只能是一行，把换行去掉" }
         if (s.to + s.text + (s.file?.path ?? "")).contains(" | ") || s.to.contains(" = ") { return "to、text 和文件路径里不能有「 | 」，to 里不能有「 = 」" }; return nil
     }

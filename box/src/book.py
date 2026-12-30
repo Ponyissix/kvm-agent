@@ -15,7 +15,7 @@ from safe import write
 VERBS = set("open quit url click fill paste key wait gone find down up left right at drag sleep chat".split()); PRESSES = set("open quit url click fill paste key at drag chat".split())
 CHATS = ["wechat", "微信", "weixin", "lark", "feishu", "飞书", "飛書", "messages", "信息", "訊息", "mail", "邮件", "郵件", "telegram", "slack", "qq", "dingtalk", "钉钉", "釘釘", "whatsapp", "discord", "outlook", "teams"]
 SHELLS = ["terminal", "终端", "終端", "iterm", "warp", "ghostty", "kitty", "alacritty", "wezterm"]
-PERSON = "负责人动了|负责人自己|被叫停|有人在用电脑"
+PERSON = "负责人动了|负责人自己|被叫停|有人在用电脑|控制已暂停："
 EMPTY = set("呃 嗯 啊 哦 额 那 打开 帮我 一下 看看 看一 然后 里面 点击 这个 那个 用户 一个 我的 第一 内容 按关 进行 的时 时候 使用 the and in to of http https www com".split())
 MANY, FACTS, LISTED, OLD, PAST = 5000, 400, 60, 200, 2 << 20  # ways kept, facts kept, named to the model in every conversation, put aside, bytes of what was done
 hit = lambda s, p: bool(re.search(p, s, re.I))

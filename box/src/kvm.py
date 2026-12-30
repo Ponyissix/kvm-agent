@@ -33,7 +33,7 @@ down 1050 400　　　　　　鼠标放到这里，滚轮往下滚一屏；up�
 　　　　　　　　　　　　 滚多远写在后面：| 3 滚三屏，| 0.5 滚半屏，| 300px 滚 300 像素，| 到头 一直滚到最上面或最下面（要回到顶上、翻到最早的，就写这个，不要写很大的数）。结果里写着真的滚了多远、有没有到头
 at 500 300　　　　　　　 点一个准确知道的位置，单位是 1920×1080 截图里的像素，跟清单里 @ 后面的数一样，不是千分比。看图估的容易偏，用 | see；drag 100 200 500 200 拖动
 sleep 2　　　　　　　　　等页面，最多 2 秒，换好了就提前往下；大于 3 的等满。点完不用写，最后一步做完会自己等画面停稳
-chat 小明 微信号 = 你好　 微信发给个人：按微信号找人，核对聊天和文字。微信号先查清楚，不要猜。不写 = 就只打开聊天
+chat 小明 微信号 = 你好　 微信私聊：填查证过的微信号或 wxid_ 原始标识。内部标识只核验，不搜索；按名字找人时核对本地联系人和近期私聊。不写 = 就只打开聊天
 chat 群:项目群 = 你好　　 微信发到群：按群名找，群名要一字不差
 　　　　　　　　　　　　 要带文件就在后面写 | file /完整路径/视频.mp4，文件先发、文字后发；只发文件就不写 =
 os mac　　　　　　　　　 告诉盒子这台电脑的系统（mac、windows、linux），只有它问的时候才要
@@ -76,7 +76,11 @@ class Helper:
         """Where its own line lies over the screen. While we work it is there before it has told us so."""
         return (self.shown or (self.zone if self.watching else ())) if self.here else ()
 
+    # Preserve the negotiated requirement across a disconnect. A new hello
+    # can select a different protocol, an absent helper cannot.
+    control_required = False
     takeover = 0.0  # independent of the mixed HID idle timer, even mid-drag
+    unknown_input = 0.0
 
     def watch(self, on):
         self.watching = on
@@ -100,6 +104,7 @@ class Helper:
         if "hello" in j:
             if way == "net" and self.way == "cable" and self.here: return
             new = self.send is None or self.way != way; self.send, self.way, self.hello = send, way, j["hello"]; print("helper:", way, self.hello, flush=True)
+            self.control_required = "control" in (self.hello.get("can") or ())
             if new: self.state = self.off = None
             self.zone, self.shown = tuple(self.hello.pop("ours", None) or ()), ()
             self.window = 0 if self.hello.get("installed", True) else time.monotonic()
@@ -117,7 +122,9 @@ class Helper:
             if way == "cable" and time.monotonic() - self.asked > 1: self.asked = time.monotonic(); send({"hello": 1})  # we were started anew: who is there?
         elif "now" in j: self.took(j["now"])
         elif "ours" in j: self.shown = tuple(j["ours"])
-        elif j.get("takeover") and self.watching: self.takeover = time.monotonic()
+        elif j.get("takeover") and self.watching:
+            if j.get("reason") == "unknown": self.unknown_input = time.monotonic()
+            else: self.takeover = time.monotonic()
         elif "stop" in j: self.halt = time.monotonic(); self.held = -9  # the person said stop, or something new
         elif "hold" in j: self.held = time.monotonic() if j["hold"] else -9  # they are still saying it
         elif "bye" in j or "later" in j: self.send = None; self.hello = {}; self.state = None; self.window = -1 if "later" in j else time.monotonic()
@@ -188,7 +195,7 @@ class Box:
         if not os.path.exists(CERT): subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "3650", "-subj", "/CN=glkvm.local", "-addext", "subjectAltName=DNS:glkvm.local", "-keyout", PRIV, "-out", CERT], check=True, capture_output=True); os.chmod(PRIV, 0o600)
         self.key = open(KEY).read().strip(); self.helper = Helper(); self.one = concurrent.futures.ThreadPoolExecutor(1); self.steps = None; self.busy = False; self.tools = TOOLS; self.who = {}; self.icons = Icons(L, os.path.join(KEEP, "icons.jsonl")); self.atlas = Atlas(os.path.join(KEEP, "atlas.jsonl")); self.atlas.tame = tame; self.brain = Brain(self, os.path.join(KEEP, "mind"))
 
-    def start(self): e = Eye(); e.ours = self.helper.ours; s = Steps(e, Hands(), self.helper); s.find = self.find; s.judge = self.judge; s.icons = self.icons; s.atlas = self.atlas; s.eyes = lambda: self.helper.here or self.brain.ready(); return s
+    def start(self): e = Eye(); e.ours = self.helper.ours; s = Steps(e, Hands(), self.helper); s.find = self.find; s.judge = self.judge; s.diagnose = self.diagnose; s.icons = self.icons; s.atlas = self.atlas; s.eyes = lambda: self.helper.here or self.brain.ready(); return s
 
     def thought(self, c, wait):
         """What the assistant finds out, for the working thread. None when it takes too long or somebody says stop."""
@@ -200,6 +207,9 @@ class Box:
             except concurrent.futures.CancelledError: return None
 
     def judge(self, Q, jpeg, wait=12): return self.thought(self.brain.judge(Q, jpeg), wait) if self.brain.ready() else None
+
+    def diagnose(self, phase, choices, jpeg, wait=12):
+        return self.thought(self.brain.diagnose(phase, choices, jpeg), wait) if self.brain.ready() else None
 
     def find(self, what, picture, wait, at=None):
         """From the working thread: where a thing without a name is. The assistant in here looks; as long as it has no key the program on the computer does."""

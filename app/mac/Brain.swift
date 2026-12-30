@@ -5,7 +5,7 @@ import AppKit
 
 /// The MCP tool for other agents: one thing to be done, and the quick model in here does it. Added to what the box offers (look and do).
 /// What goes out to somebody in WeChat.
-private let sending: J = ["to": ["type": "string", "description": "对方在微信里显示的名字；发到群就写群名，一字不差"] as J, "id": ["type": "string", "description": "发给个人必填：对方的微信号。先查清楚，不要猜。发到群不填"] as J, "group": ["type": "boolean", "default": false, "description": "发到群填 true"] as J,
+private let sending: J = ["to": ["type": "string", "description": "对方在微信里显示的名字；发到群就写群名，一字不差"] as J, "id": ["type": "string", "description": "私聊填经核实的微信号或联系人原始 username（wxid_ 开头，只用于核对，不会拿来搜索）。无微信号时用原始 username 和准确显示名，KVM 会查找本地会话并核对近期消息。不要猜。群聊不填"] as J, "group": ["type": "boolean", "default": false, "description": "发到群填 true"] as J,
     "text": ["type": "string", "description": "要发的原文，一行。一个字都不会改"] as J, "file": ["type": "string", "description": "要发的一个文件，写完整路径"] as J]
 let taskTool: J = ["name": "task", "description": "把一整件事交给这台电脑上的操作员（一个快模型，用真键盘真鼠标），它自己看屏幕、做完、核对，再把结果和截图交回来。要办一件完整的事时优先用它，比自己一步步 look、do 快得多。自己只要看一眼或按一两下时，才用 look 和 do。用户正在用键盘鼠标时，这件事会排进清单、给你一个号，等他走开再做；不急的事直接填 when: away。要在微信上给人或群发话、发文件，用 send 写清发给谁和原文：用户可以提前放行，他不在时也能发出去。已经排进清单的事不要自己用 do 另做一遍，会做两次：用户说现在就办，填它的 number 和 act: now；真的用别的办法办成了，填 act: sent 销掉。发送、发布、删除、付款这类按钮，按用户在 KVMBox 里设的权限来：弹出确认框等他本人点头，两分钟没人点就停在那一步交回；或者不再问，直接按。所以只交代他真要做的事。超过 50 秒会先返回「还在做」，不填 goal 再调一次就是接着等。", "inputSchema": ["type": "object", "properties": [
     "goal": ["type": "string", "description": "要办成什么，写具体：在哪个程序、找谁或找什么、内容原文、做到哪一步算完。它看不到你们的对话。不填 = 接着等上一件"] as J,
@@ -182,7 +182,7 @@ let markTool: J = ["name": "mark", "description": "在屏幕上画标注给用�
             task = Task {
                 var t = ""; repeat { await self.run(false) } while !self.pending.isEmpty && !self.stopped && !self.late
                 if let m = self.msgs.last, m["role"] as? String == "assistant" { t = (m["content"] as? [J] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n") }
-                let own = t; if self.stopped { t = "没做成：用户叫停了" } else if t.isEmpty { t = "没做成：" + (self.items.last { $0.who == .note }?.text ?? "大模型没有回答") }
+                let own = t; if self.stopped { t = "没做成：" + (ControlPause.reason(self.trail.last ?? "") ?? "用户叫停了") } else if t.isEmpty { t = "没做成：" + (self.items.last { $0.who == .note }?.text ?? "大模型没有回答") }
                 let s = Int(uptime() - self.job!.began); self.settle(); if !self.lesson.said.isEmpty { self.lesson.said[0] = goal }; self.wrap(Double(s), own); t += "\n\n用时 \(s) 秒\(self.bill.text.isEmpty ? "" : "，花费：" + self.bill.text)。做过的步骤：\n" + String(self.trail.joined(separator: "\n").suffix(1800)); var o: [J] = [["type": "text", "text": t]]
                 if picture, !self.stopped { o += ((object(await self.call("tools/call", ["name": "look", "arguments": ["picture": true]]))?["result"] as? J)?["content"] as? [J] ?? []).filter { $0["type"] as? String == "image" } }
                 Self.timed(["model": self.model, "job": s, "thoughts": self.thoughts, "end": t.hasPrefix("做完了") ? "done" : self.stopped ? "stopped" : "not done"])
@@ -312,7 +312,7 @@ let markTool: J = ["name": "mark", "description": "在屏幕上画标注给用�
     func took(_ r: J?, _ steps: Bool, _ picture: Bool) async -> [J] {
         var c = (r?["result"] as? J)?["content"] as? [J] ?? [["type": "text", "text": (r?["error"] as? J)?["message"] as? String ?? "盒子没有回答"]]; if steps { let d = (c.first?["text"] as? String ?? "").components(separatedBy: "\n用时")[0]; lesson.did.append(d); if onJob { trail.append(d) } }
         let status = (c.first?["text"] as? String ?? "").components(separatedBy: "\n用时")[0]
-        if steps && (status.contains("负责人动了鼠标或键盘，已交还控制权") || status.hasPrefix("有人在用电脑")) {
+        if steps && (ControlPause.reason(status) != nil || status.contains("负责人动了鼠标或键盘，已交还控制权") || status.hasPrefix("有人在用电脑")) {
             if let cameBack { cameBack() } else { stopped = true }
             return c
         }

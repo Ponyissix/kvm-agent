@@ -15,6 +15,17 @@ enum Real {
     static func hide(_ on: Bool) { if on == hidden || on && !may { return }; if (on ? CGDisplayHideCursor(CGMainDisplayID()) : CGDisplayShowCursor(CGMainDisplayID())) == .success { hidden = on } }
 }
 
+/// Read only the last step, never OCR text or a message being typed.
+enum ControlPause {
+    static func reason(_ status: String) -> String? {
+        let line = status.components(separatedBy: "\n用时")[0].components(separatedBy: "\n").last ?? ""
+        let why = line.components(separatedBy: "」：").last ?? line
+        guard let i = why.range(of: "控制已暂停："),
+              ["", "没有动：", "没做成：", "后面的没做："].contains(String(why[..<i.lowerBound])) else { return nil }
+        return String(why[i.lowerBound...])
+    }
+}
+
 /// Whose mouse or keyboard an event came from: the box's (true), a person's (false), neither (nil). Field 87 is written down nowhere; other programs for mice have relied on it for years.
 enum Source {
     static let inputs: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
@@ -24,7 +35,48 @@ enum Source {
     static func box(_ e: NSEvent) -> Bool? {
         guard let i = e.cgEvent?.getIntegerValueField(CGEventField(rawValue: 87)!), i != 0 else { return nil }; if let b = known[i] { return b }
         let s = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(UInt64(bitPattern: i))); if s == 0 { return nil }; defer { IOObjectRelease(s) }
-        let n = IORegistryEntrySearchCFProperty(s, kIOServicePlane, "Product" as CFString, kCFAllocatorDefault, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? String; known[i] = n == "KVM Box"; return known[i]
+        let n = IORegistryEntrySearchCFProperty(s, kIOServicePlane, "Product" as CFString, kCFAllocatorDefault, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)) as? String; guard let n else { return nil }
+        known[i] = n == "KVM Box"; return known[i]
+    }
+
+    // Both monitors run on the main thread. Compare absolute points in Quartz
+    // coordinates: remote software can re-post the current point with stale dx/dy
+    // when the cursor hides. Do not whitelist any application or time interval.
+    private static var anchor: CGPoint?
+    static func anchor(at cocoa: CGPoint) {
+        anchor = NSScreen.screens.first.map { CGPoint(x: cocoa.x, y: $0.frame.maxY - cocoa.y) }
+    }
+
+    // The status writer is on a different thread. This value certifies ONE
+    // sample of the mixed idle clock, never a grace period for later input.
+    private static let lock = NSLock()
+    private static var verified = -Double.infinity
+    static func confirmed(_ timestamp: Double) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return abs(timestamp - verified) < 0.001
+    }
+    enum Origin { case box, stationary, device, unknown }
+    static func origin(_ e: NSEvent) -> Origin {
+        let owner = box(e), cg = e.cgEvent
+        let result: Origin
+        if owner == true {
+            if let cg, e.type == .mouseMoved || e.type == .leftMouseDragged || e.type == .rightMouseDragged || e.type == .otherMouseDragged {
+                anchor = cg.location
+            }
+            result = .box
+        } else if e.type == .mouseMoved, let cg, let anchor,
+                  abs(cg.location.x - anchor.x) < 0.5, abs(cg.location.y - anchor.y) < 0.5,
+                  (e.deltaX == 0 && e.deltaY == 0) ||
+                  (owner == nil && cg.getIntegerValueField(CGEventField(rawValue: 87)!) == 0 &&
+                   cg.getIntegerValueField(.eventSourceUnixProcessID) > 0) {
+            result = .stationary
+        } else {
+            result = owner == false ? .device : .unknown
+        }
+        lock.lock()
+        verified = result == .box || result == .stationary ? e.timestamp : -Double.infinity
+        lock.unlock()
+        return result
     }
 }
 
@@ -33,16 +85,27 @@ enum Source {
 struct PointerPriority {
     static let pause = 8.0
     private var handed: Double?
+    private var waitingSince: Double?
+    mutating func finishRequest() { waitingSince = nil }
     private var lastBox = -Double.infinity
 
     mutating func box(at t: Double) { lastBox = t }
-    mutating func yieldToUser(at t: Double) { handed = t }
+    mutating func yieldToUser(at t: Double) { waitingSince = nil; handed = t }
     mutating func request(at t: Double, idle: Double, held: Bool) -> String {
-        if let handed, min(t - handed, idle) < 60 { return "interrupted" }
-        if held { return "wait" }
+        if let handed, min(t - handed, idle) < 60 { return "cooldown" }
+        // A request already waiting must not take the pointer in the next
+        // reading pause if the person continued working during that wait.
+        if let start = waitingSince, t - idle > start {
+            yieldToUser(at: t)
+            return "interrupted"
+        }
         // Keep consecutive steps fast only when we actually saw the last event
         // come from the box. An intervening click or key invalidates that fact.
-        if idle < Self.pause && abs(t - idle - lastBox) > 0.04 { return "wait" }
+        if held || (idle < Self.pause && abs(t - idle - lastBox) >= 0.001) {
+            if waitingSince == nil { waitingSince = t }
+            return "wait"
+        }
+        waitingSince = nil
         handed = nil
         return "ready"
     }
@@ -82,8 +145,9 @@ final class Marks: NSObject {
     /// Counts the ways there and back: one that was overtaken by the next ends nothing.
     private var way = 0
     private(set) var home = CGPoint.zero; private var last = CGPoint.zero, seat: CGPoint?, waits = false, since: Double?, priority = PointerPriority(), inputMonitors: [Any] = [], leave: DispatchWorkItem?, link: Any?, timer: Timer?
-    var interrupted: () -> Void = {}
+    var interrupted: (_ unknown: Bool) -> Void = { _ in }
     var monitorInput = true
+    func finishRequest() { priority.finishRequest() }
     func request() -> String {
         if acting { return lent ? "ready" : "interrupted" }
         let held = NSEvent.pressedMouseButtons != 0 ||
@@ -110,6 +174,7 @@ final class Marks: NSObject {
     /// The assistant is not finished: its pointer stays, thinking or not.
     func keep(_ on: Bool) { if on == kept { return }; kept = on; if !on, !acting { gone(1) } }
     private func lend(_ p: CGPoint) {
+        Source.anchor(at: p)
         leave?.cancel(); home = p; last = NSEvent.mouseLocation; waits = true; since = nil; up(); quiet { yours.position = spot(p); yours.isHidden = false; pointer.opacity = 1 }
         CATransaction.flush(); Real.hide(true); run(); lent = true
     }
@@ -128,30 +193,30 @@ final class Marks: NSObject {
     private func back(_ p: CGPoint, restore: Bool = true) {
         guard lent else { return }; rest(); let f = panel.frame, q = NSScreen.screens.contains { $0.frame.contains(p) } ? p : CGPoint(x: max(f.minX, min(f.maxX - 1, p.x)), y: max(f.minY + 1, min(f.maxY, p.y)))
         if restore && Real.hidden && !waits { CGWarpMouseCursorPosition(CGPoint(x: q.x, y: f.maxY - q.y)); CGAssociateMouseAndMouseCursorPosition(1) }  // the second one: or the mouse is dead for a quarter of a second
+        Source.anchor(at: NSEvent.mouseLocation)
         Real.hide(false); quiet { yours.isHidden = true }; lent = false
     }
-    private func input(_ e: NSEvent) {
+    func input(_ e: NSEvent) {
         let moved = e.type == .mouseMoved
-        let box = Source.box(e)
-        if box == true {
+        let origin = Source.origin(e)
+        if origin == .box || origin == .stationary {
             priority.box(at: e.timestamp)
-            if moved { waits = false }
+            if moved && origin == .box { waits = false }
             return
         }
-        // Ignore a stationary pointer notification (including our own warp).
-        if moved && e.deltaX == 0 && e.deltaY == 0 { return }
+        // Absolute remote input already put the pointer where it belongs.
         takeBack(dx: moved ? e.deltaX : 0, dy: moved ? e.deltaY : 0,
-                 dragging: NSEvent.pressedMouseButtons != 0)
+                 dragging: NSEvent.pressedMouseButtons != 0, unknown: origin == .unknown)
     }
 
     /// Once the person takes over, late reports cannot borrow the mouse again.
     /// While dragging, leave the cursor exactly where the hand put it.
-    func takeBack(dx: CGFloat, dy: CGFloat, dragging: Bool) {
+    func takeBack(dx: CGFloat, dy: CGFloat, dragging: Bool, unknown: Bool = false) {
         guard acting && lent else { return }
         priority.yieldToUser(at: uptime())
-        interrupted()
+        interrupted(unknown)
         home = CGPoint(x: home.x + dx, y: home.y - dy)
-        back(home, restore: !dragging)
+        back(home, restore: !dragging && !unknown)
     }
     /// What is added to the place it has: it may be moved on meanwhile.
     private func fly(from a: CGPoint, to b: CGPoint, _ k: CGFloat, _ l: CGFloat, _ time: Double, stays: Bool = false) {

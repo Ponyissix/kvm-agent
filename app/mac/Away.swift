@@ -68,6 +68,7 @@ enum Door {
         queue = q; brain = b; line = l; witness = Witness(q); queue.ended = { [weak self] d in self?.tell(d) }
         witness.who = { [weak self] in guard let self, self.mode != .working else { return "" }; return self.line.hand ?? self.brain.job?.who ?? "KVMBox" }
         l.out = { [weak self] m in guard let w = self?.witness else { return }; if let s = m["doing"] as? String { w.doing(s) } else if let s = m["went"] as? String { w.went(s, m["sure"] as? Bool == true, m["front"] as? String ?? "") } else if let s = m["seen"] as? String { w.seen(s, (m["window"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue }) } }
+        l.confirmed = { [weak q] account, name in q?.confirmed(account,name) }
         l.twice = { [weak self] S in await self?.twice(S) }; l.noted = { [weak self] c, did in await self?.noted(c, did) }
     }
     func start() { let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }; RunLoop.main.add(t, forMode: .common); timer = t }
@@ -80,11 +81,16 @@ enum Door {
         if let e = NSEvent.addGlobalMonitorForEvents(matching: what, handler: { [weak self] e in self?.felt(e) }) { ears.append(e) }; if let e = NSEvent.addLocalMonitorForEvents(matching: what, handler: { [weak self] e in self?.felt(e); return e }) { ears.append(e) }
     }
     func felt(_ e: NSEvent) {
-        let box = Source.box(e); if box == true { boxed = uptime(); return }
+        let origin = Source.origin(e)
+        if origin == .box || origin == .stationary { boxed = uptime(); return }
+        if mode == .working {
+            if origin == .unknown { pauseReason = "控制已暂停：输入来源未确认（设备）" }
+            hand()
+            return
+        }
         if e.type == .mouseMoved {
             let d = abs(e.deltaX) + abs(e.deltaY)
-            if mode == .working { if d > 0 { hand() } }
-            else { moved(d) }
+            moved(d)
         } else { hand() }
     }
     /// A knock against the table is nobody coming back.
@@ -140,14 +146,15 @@ enum Door {
     }
 
     // ---- doing it ----
-    private func begin() { listen(true); started = uptime(); mode = .working; left = 0; back = false; at = 0; of = solo == nil ? queue.going.count : 1; Task { await run() } }
+    private var pauseReason: String?
+    private func begin() { pauseReason = nil; listen(true); started = uptime(); mode = .working; left = 0; back = false; at = 0; of = solo == nil ? queue.going.count : 1; Task { await run() } }
     private var next: Due? { solo.map { n in at > 0 ? nil : queue.ready.first { $0.id == n } } ?? queue.ready.first }
     private func run() async {
         lit.on = true; up.on = true; if shut(), !(await unlock()) { finish(); return }
         while !back, !shut(), let d = next {
             at += 1; of = max(of, at); aim = (of > 1 ? "\(at)/\(of) " : "") + (d.send == nil && d.name == nil ? Talk.headline(d.goal) : d.title); doing = ""; queue.change(d.id) { $0.state = .running; $0.note = "" }
             var (s, t) = d.send != nil ? await message(d, d.send!) : await job(d); if s == .running { s = .waiting }; if s != .done, let x = d.send, queue.out(x, since: d.at)?.sure == true { s = .done; t = "已发送" }  // the box has seen it go, whatever became of its answer
-            queue.change(d.id) { $0.state = s; if s == .waiting { $0.note = t } else { $0.result = t; $0.did = "" } }
+            queue.change(d.id) { $0.state = s; if s == .waiting { $0.note = pauseReason ?? t } else { $0.result = t; $0.did = "" } }
             if s != .waiting { stalls = 0 } else if !back, queue.ready.contains(where: { $0.id == d.id }) { stalls += 1; pause = uptime() + min(60 * pow(2, Double(stalls - 1)), 1800); break }  // it could not even begin: not again at once
         }
         finish()
@@ -167,7 +174,11 @@ enum Door {
     /// A list for the box, without a model. Gives what it says about the steps, and what is on the screen after them.
     private func press(_ steps: String, yes: String? = nil) async -> (did: String, screen: String, shot: Data?) {
         var a: J = ["steps": steps, "picture": true]; a["approved"] = yes; let m: J = ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["name": "do", "arguments": a] as J]
-        let d: Data = await withCheckedContinuation { c in _ = line.mcp(m) { c.resume(returning: $0) } }, C = (object(d)?["result"] as? J)?["content"] as? [J] ?? [], t = said(C.filter { $0["type"] as? String == "text" }), p = t.components(separatedBy: "\n用时"); if p[0].contains("负责人动了鼠标或键盘") || p[0].hasPrefix("有人在用电脑") { came() }; return (p[0], p.dropFirst().joined(separator: "\n用时"), C.compactMap { ($0["data"] as? String).flatMap { Data(base64Encoded: $0) } }.first)
+        let d: Data = await withCheckedContinuation { c in _ = line.mcp(m) { c.resume(returning: $0) } }, C = (object(d)?["result"] as? J)?["content"] as? [J] ?? [], t = said(C.filter { $0["type"] as? String == "text" }), p = t.components(separatedBy: "\n用时"); if let reason = ControlPause.reason(p[0]) {
+            pauseReason = reason
+            came()
+        } else if p[0].contains("负责人动了鼠标或键盘") || p[0].hasPrefix("有人在用电脑") { came() }
+        return (p[0], p.dropFirst().joined(separator: "\n用时"), C.compactMap { ($0["data"] as? String).flatMap { Data(base64Encoded: $0) } }.first)
     }
     /// It did not go out. The box says when nothing at all has left and trying again may help (wechat.py: AGAIN): the window was covered, words stood in the input box, a name was read wrongly. Then it is done once more, at once.
     /// The same again and again does not help (the owner watched a file being put in and taken out, 2026-12-24): after that the person hears of it, with what the box saw.
@@ -176,7 +187,7 @@ enum Door {
         return may && n < 2 ? (.waiting, "稍后重试：\(t)") : (.failed, "未发送：\(t)")
     }
     private static let may = "什么都没发，可以再试"
-    /// One message or one file to one person or group. No model presses anything here: who and what stand on the list, the box finds the person by their WeChat ID and checks the words on the screen before it sends.
+    /// One message or one file to one person or group. The box can change how it finds the chat, never the approved recipient or content. Preflight is always followed by the duplicate check.
     private func message(_ d: Due, _ s: Due.Send) async -> (Due.State, String) {
         let r = await once(d, s); if r.0 != .waiting || back || queue[d.id]?.tries != 1 { if r.0 == .done { try? FileManager.default.removeItem(atPath: queue.shot(d.id)) }; return r }; try? await Task.sleep(nanoseconds: 1_000_000_000)
         if back { return (.waiting, "已中断，下次继续") }; guard let n = queue[d.id], let s = n.send else { return r }; let q = await once(n, s); if q.0 == .done { try? FileManager.default.removeItem(atPath: queue.shot(d.id)) }; return q
@@ -186,6 +197,10 @@ enum Door {
         if let f = s.file { guard let now = Due.File(f.path) else { return (.failed, "未发送，文件不存在：\(f.path)") }; if now != f { queue.change(d.id) { $0.send?.file = now; $0.yes = nil }; if let n = queue[d.id], n.asks { return (.waiting, "文件已更改，请重新确认") } } }
         guard let s = queue[d.id]?.send else { return (.waiting, "") }; let away = "已中断，下次继续", a = await press(s.open); if back { return (.waiting, away) }; guard Self.made(a.did) else { return Self.gone(a.did) ? (.waiting, "盒子未连接") : missed(d, a.did, a.shot) }
         if queue[d.id]?.sure != true, let no = already(d, s, a.screen) { if no.0 == .failed, let p = a.shot { queue.keep(d.id, p) }; return no }; if back { return (.waiting, away) }; guard let n = queue[d.id], n.send == s, !n.asks else { return (.waiting, "") }
+        // Scope draft comparison to the approved send, after preflight and
+        // duplicate checks. An arbitrary tool call cannot set an expected text.
+        line.draftOrder = s
+        defer { line.draftOrder = nil }
         let b = await press(s.step, yes: Level.now == .free ? Level.yes(.free, "") : "用户在清单里提前放行了发给 \(s.who) 的：\(s.what)。"); if let f = s.file, f.size > 1 << 20 { upload = uptime() + 900 }  // it goes on going up for a while after it was sent
         if Self.made(b.did) { return (.done, "已发送：\(s.what)") }; if b.did.hasSuffix("已经按过发送，先看聊天再说") || b.did.contains("中途断开") { if let p = b.shot { queue.keep(d.id, p) }; return (.unsure, "发送结果未知，请查看聊天记录") }
         return back ? (.waiting, away) : Self.gone(b.did) ? (.waiting, "盒子未连接") : missed(d, b.did, b.shot)
@@ -200,11 +215,11 @@ enum Door {
     /// Anything else: the quick model does it, as with a job that is handed over. It comes to a button that sends, deletes or pays: that one is the person's.
     private func job(_ d: Due) async -> (Due.State, String) {
         held = false; if solo == nil { brain.gate = { [weak self] _ in self?.held = true; return "没有做：用户不在，这一步会发出去、删掉或付款，要他自己点。不要换办法，说清做到哪一步，结束。" }; brain.cameBack = { [weak self] in self?.came() } }; defer { brain.gate = nil; brain.cameBack = nil }
-        let g = d.goal + (d.did.isEmpty ? "" : "\n（这件事上次做到一半，用户回来用电脑，就停了。下面是做过的步骤。先看清屏幕现在的样子，做好的不要重做，接着做剩下的。）\n" + d.did)
+        let g = d.goal + (d.did.isEmpty ? "" : "\n（这件事上次做到一半中断了。下面是做过的步骤。先看清屏幕现在的样子，做好的不要重做，接着做剩下的。）\n" + d.did)
         var o = await brain.hand(g, d.who, true); while Self.text(o).hasPrefix("还在做") { o = await brain.hand("", d.who, true) }
         if let p = o.compactMap({ ($0["data"] as? String).flatMap { Data(base64Encoded: $0) } }).first { queue.keep(d.id, p) }
         let t = Self.text(o), end = t.components(separatedBy: "\n\n用时")[0].trimmingCharacters(in: .whitespacesAndNewlines), steps = t.components(separatedBy: "做过的步骤：\n").dropFirst().joined(separator: "\n"), plain = end.replacingOccurrences(of: "^(做完了|没做成)[：:，,。]?\\s*", with: "", options: .regularExpression)
-        if back { queue.change(d.id) { $0.did = String((d.did + "\n" + steps).suffix(1500)) }; return (.waiting, "已中断，下次继续") }; if end.hasPrefix("没有动") { return (.waiting, plain) }
+        if let reason = ControlPause.reason(end) { pauseReason = reason; came() }; if back { queue.change(d.id) { $0.did = String((d.did + "\n" + steps).suffix(1500)) }; return (.waiting, "已中断，下次继续") }; if end.hasPrefix("没有动") { return (.waiting, plain) }
         if held { return (.failed, "发送、删除或付款需你操作。\(plain)") }; return (end.hasPrefix("做完了") ? .done : .failed, plain)
     }
 

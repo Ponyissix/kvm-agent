@@ -16,6 +16,8 @@ final class Line {
     var waiting: [Int: (Data?) -> Void] = [:], n = 0; var changed: () -> Void = {}, step: (String) -> Void = { _ in }, watched: (Bool) -> Void = { _ in }, said: (String) -> Void = { _ in }, point: (String, Data) async -> J = { _, _ in [:] }, task: (String, String, Bool, String) async -> [J] = { _, _, _, _ in [["type": "text", "text": "没有动：KVMBox 还没装好"]] }, allow: (String, String) async -> String? = { _, _ in "没有动：KVMBox 还没装好" }, dropped: () -> Void = {}
     /// "watch" only streams screen status. Permission to take the pointer is
     /// checked on the main thread, before the first input report.
+    var draftOrder: Due.Send?
+    var confirmed: @MainActor (String, String) -> String? = { _,_ in nil }
     var control: @MainActor () -> String = { "off" }
     /// Where our own line lies over the screen, for the box to leave out: `zone` while it works, `mine` what is there now. Both in the box's dots.
     private var zone: [Int] = [], mine: [Int] = []
@@ -23,7 +25,13 @@ final class Line {
     /// Where the sign lies (Marks.swift), in the box's dots; it goes along with everything the box is told about this computer.
     private var sign: [Int]?
     func lies(_ p: [Int]?) { lock.lock(); sign = p; lock.unlock() }
-    func told() -> J { var r = now(); lock.lock(); if let s = sign { r["sign"] = s }; lock.unlock(); return r }
+    func told() -> J {
+        var r = now()
+        if let t = r["t"] as? Double, let quiet = r["idle"] as? Double, Source.confirmed(t - quiet) {
+            r["ownInput"] = true
+        }
+        lock.lock(); if let s = sign { r["sign"] = s }; lock.unlock(); return r
+    }
     /// The assistant in the box (Seat.swift): what it says, what it asks, and that the box has just come or was started anew. `seated`: there is a window here for it. `way`: its way out to the makers.
     var mind: (J) -> Void = { _ in }, asks: (String, J) async -> Any = { _, _ in NSNull() }, greeted: () -> Void = {}, seated = false; lazy var way = Relay(self); private var far: [String: Caller] = [:]
     var there: Bool { fd >= 0 && uptime() - heard < 6 }
@@ -35,7 +43,7 @@ final class Line {
 
     func send(_ o: Any) { let d = json(o) + Data([10]); lock.lock(); defer { lock.unlock() }; if fd >= 0 { _ = all(fd, d) } }  // when the cable is out, read() notices and closes
     func hello() { lock.lock(); let z = zone, m = mine; lock.unlock(); let f = Fit(); trusted = AXIsProcessTrusted(); let nat = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
-        send(["hello": ["os": "mac", "natural": nat, "screen": [f.w, f.h], "area": f.area, "ax": trusted, "installed": installed, "version": version, "can": ["quit", "trace", "raise", "control"] + (seated ? ["confirm", "net", "agent"] : []), "ours": z] as J]); if !m.isEmpty { send(["ours": m]) } }
+        send(["hello": ["os": "mac", "natural": nat, "screen": [f.w, f.h], "area": f.area, "ax": trusted, "installed": installed, "version": version, "can": ["quit", "trace", "raise", "control", "draft"] + (Peer.executable == nil ? [] : ["peer"]) + (seated ? ["confirm", "net", "agent"] : []), "ours": z] as J]); if !m.isEmpty { send(["ours": m]) } }
 
     func start() {
         Thread.detachNewThread { [self] in while !quit { if fd < 0 { connect() }; if fd >= 0 { read() } else { sleep(1) } } }
@@ -98,6 +106,29 @@ final class Line {
                 case "quit": r = shut(m["name"] as? String ?? "")
                 case "trace", "close": r = trace.answer(m)
                 case "state": r = ["state": state(m["name"] as? String ?? "")]
+                case "draft":
+                    r = DispatchQueue.main.sync { () -> Bool in
+                        guard self.watching, !locked(), let order = self.draftOrder,
+                              order.file == nil, order.group != true, !order.text.isEmpty,
+                              order.id == m["account"] as? String, order.to == m["name"] as? String,
+                              !windowsOf(["WeChat","微信"]).isEmpty,
+                              let pid = front()?.processIdentifier,
+                              running("WeChat").contains(where: { $0.processIdentifier == pid }) else { return false }
+                        switch m["stage"] as? String {
+                        case "begin": return self.clip.beginDraft()
+                        case "match": return self.clip.matchDraft(order.text)
+                        default: return false
+                        }
+                    }
+                case "peer":
+                    // Local comparison only, on an active, unlocked connection.
+                    if DispatchQueue.main.sync(execute: { self.watching && !locked() }) {
+                        let evidence = DispatchQueue.main.sync {
+                            self.confirmed(m["account"] as? String ?? "", m["name"] as? String ?? "")
+                        }
+                        let reply = Peer.check(m, confirmed: evidence)
+                        if DispatchQueue.main.sync(execute: { self.watching && !locked() }) { r = reply }
+                    }
                 case "wins": r = windowsOf(m["names"] as? [String] ?? ["WeChat", "微信"])
                 case "raise": r = lift(m["name"] as? String ?? "")
                 case "over": let f = Fit(); r = floating(over: running(m["name"] as? String ?? "").first?.processIdentifier ?? 0).map { o in ["name": o.name, "boxes": o.boxes.map { f.box($0) }] as J }
@@ -199,7 +230,7 @@ final class Line {
         mcp(m) { d in
             guard var o = object(d), var r = o["result"] as? J else { return back(d) }
             if how == "tools/call", var l = r["content"] as? [J] {
-                if let t = l.first?["text"] as? String, t.hasPrefix("有人在用电脑，等了") { l[0]["text"] = t + "。不急的事用 task 排队（when: away），等他走开再做" }
+                if let t = l.first?["text"] as? String, t.hasPrefix("有人在用电脑，等了") || t.hasPrefix("控制已暂停：等了") { l[0]["text"] = t + "。不急的事用 task 排队（when: away），等他走开再做" }
                 r["content"] = self.news(l, c)
             } else if how == "tools/list", let l = r["tools"] as? [J] { r["tools"] = [taskTool] + l.map { Level.told($0) } } else if how == "initialize", let s = r["instructions"] as? String { r["instructions"] = "要办一件完整的事，用 task 交代清楚就行，屏幕上的操作由这台电脑上的操作员来做。" + s } else { return back(d) }
             o["result"] = r; back(json(o))

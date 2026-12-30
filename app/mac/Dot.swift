@@ -155,7 +155,7 @@ struct List: Rows {
             if let f = x.send?.file { Parcel(f: f, open: at == x.id).padding(.leading, 28) }  // it goes out first, so it stands first
             if editing, at == x.id { box(TextField("", text: $draft, axis: .vertical).focused($typing), 320).padding(.leading, 28) } else if let s = x.send, !s.text.isEmpty { words(s.text).padding(.leading, 28) } else if at == x.id, x.goal != x.title { words(x.goal).padding(.leading, 28) }
             if at == x.id { HStack(spacing: 12) {
-                if let s = x.send { Text(verbatim: s.group == true ? "微信群" : "微信号 \(s.id)").font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(1) }; Spacer()
+                if let s = x.send { Text(verbatim: s.group == true ? "微信群" : s.id.lowercased().hasPrefix("wxid_") ? "联系人标识 \(s.id)" : "微信号 \(s.id)").font(.system(size: 11)).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(1) }; Spacer()
                 if editing { Button("取消") { editing = false }.buttonStyle(Plain()); Button("保存") { let t = draft.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces); if !t.isEmpty || x.send?.file != nil { q.reword(x.id, x.send == nil ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : t) }; editing = false }.buttonStyle(Quiet()) }
                 else if x.state == .waiting { Button("编辑") { draft = x.send?.text ?? x.goal; editing = true; d.sheet.wants = true; d.sheet.makeKey(); typing = true }.buttonStyle(Plain()); Button("删除") { if let b = q.remove(x.id) { undo = (x.title, b) }; at = nil }.buttonStyle(Plain()) }
             }.padding(.leading, 28) }

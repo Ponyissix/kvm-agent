@@ -61,8 +61,18 @@ var ours = false
         line = l; brain = Brain(l, marks); later = Away(Queue(), brain, l); dot = Dot(later); bar = Bar(contentRect: NSRect(x: 0, y: 0, width: 340, height: 42), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); chip = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 120, height: 26), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false); super.init()
         for p in [bar, chip] { p.level = .statusBar; p.isOpaque = false; p.backgroundColor = .clear; p.hidesOnDeactivate = false; p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary] }; bar.hasShadow = true; chip.hasShadow = false; bar.isMovableByWindowBackground = true; bar.delegate = self
         face = fill(bar, Face(t: self, b: brain).modifier(Hans())) { [weak self] z in self?.big = z; self?.place() }; mini = fill(chip, Chip(t: self).modifier(Hans())) { [weak self] z in self?.little = z; self?.pin() }
+        // "open" may move the target between two steps. Re-evaluate the
+        // position on the main thread without requesting focus or input.
+        let showStep = line.step
+        line.step = { [weak self] label in
+            showStep(label)
+            DispatchQueue.main.async {
+                guard let self, self.working && self.chip.isVisible else { return }
+                self.pin()
+            }
+        }
         line.watched = { on in
-            if !on { DispatchQueue.main.async { self.mouseControl(false) } }
+            if !on { DispatchQueue.main.async { self.marks.finishRequest(); self.mouseControl(false) } }
         }
         line.control = { [weak self] in
             guard let self else { return "off" }
@@ -70,7 +80,9 @@ var ours = false
             if state == "ready" { self.mouseControl(true) }
             return state
         }
-        marks.interrupted = { [weak self] in self?.line.send(["takeover": true]) }
+        marks.interrupted = { [weak self] unknown in
+            self?.line.send(["takeover": true, "reason": unknown ? "unknown" : "device"])
+        }
         seen = brain.objectWillChange.sink { [weak self] in DispatchQueue.main.async { self?.arrange() } }; marks.changed = { [weak self] in self?.place() }; marks.nest = { [weak self] in self?.dot.tip }; dot.put = { [weak self] in self?.lies() }; marks.flown = { [weak self] in self?.arrange() }; marks.given = { [weak self] on in self?.dot.active = !on; self?.bar.ignoresMouseEvents = !on; self?.chip.ignoresMouseEvents = !on; self?.dot.pin.ignoresMouseEvents = !on; if env["KVM_TRY"] != nil { print(String(format: "%.2f pointer %@ %.0f,%.0f", uptime(), on ? "back with the person" : "with the box", NSEvent.mouseLocation.x, NSEvent.mouseLocation.y)) } }
         brain.free = { while self.bar.isKeyWindow { if !self.writing { self.release(); break }; try? await Task.sleep(nanoseconds: 100_000_000) } }
         line.point = { await self.brain.point($0, $1) }; line.task = { g, w, p, n in self.fit(); return await self.brain.hand(g, w, p, title: n) }; line.dropped = { if self.later.mode == .working { return }; if self.brain.onJob { self.brain.halt() } else if !self.brain.busy { self.brain.answer(false) } }; line.allow = { s, w in await self.brain.allow(s, w) }
@@ -137,6 +149,7 @@ var ours = false
     private func mouseControl(_ on: Bool) {
         guard working != on else { return }
         working = on
+        if chip.isVisible { pin() }
         self.marks.follow(on); if on { away = true; done = "" }
         else if !brain.busy { brain.doing = ""; if done.isEmpty { done = due } }
         arrange()
@@ -188,11 +201,22 @@ var ours = false
     func report() {
         guard let f = NSScreen.screens.first else { return }; let top = f.visibleFrame.maxY - Self.gap, dots = { (r: NSRect) in Fit().box(CGRect(x: r.minX, y: f.frame.maxY - r.maxY, width: r.width, height: r.height).insetBy(dx: -3, dy: -3)) }
         let z = { (w: CGFloat, h: CGFloat) in dots(NSRect(x: f.frame.midX - w / 2, y: top - h, width: w, height: h)) }  // always as wide as it may become: a word more or less in it is no change of the screen
-        line.ours(z(Self.short, Self.high), chip.isVisible ? still ? z(Self.long, Self.tall) : z(Self.short, Self.high) : bar.isVisible ? dots(bar.frame) : [])
+        let chipBounds = (working || indicatorTarget != nil) ? dots(chip.frame) : (still ? z(Self.long, Self.tall) : z(Self.short, Self.high))
+        line.ours(z(Self.short, Self.high), chip.isVisible ? chipBounds : bar.isVisible ? dots(bar.frame) : [])
     }
+    // The box takes its final observation *after* releasing the mouse.
+    // Keep the same exclusion until this indicator actually disappears.
+    private var indicatorTarget: CGRect?
     func pin() {
         guard let f = NSScreen.screens.first, little.width > 10 else { return }; let s = little
-        chip.setFrame(NSRect(x: (f.frame.midX - s.width / 2).rounded(), y: f.visibleFrame.maxY - Self.gap - s.height, width: s.width, height: s.height), display: true); mini.frame = NSRect(origin: .zero, size: s); report()
+        if !chip.isVisible { indicatorTarget = nil }
+        if working, let w = windows().first(where: { $0.2 == 0 && $0.1.width >= 100 && $0.1.height >= 100 })?.1 {
+            indicatorTarget = CGRect(x:f.frame.minX+w.minX, y:f.frame.maxY-w.maxY, width:w.width, height:w.height)
+        }
+        let frame = indicatorFrame(s,f.visibleFrame,indicatorTarget,Self.gap)
+        if chip.frame != frame { chip.setFrame(frame,display:true) }
+        mini.frame = NSRect(origin:.zero,size:s)
+        report()
     }
     /// What is being done, from beginning to end: the steps alone do not tell. Empty when nobody knows, or when the chip has something else to say.
     func task() -> String {
